@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mes revenus</title>
+  <meta name="theme-color" content="#1E4DB7">
+  <meta name="description" content="Suivi des salaires, du transport et des pourboires reçus.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app" aria-live="polite"></main>
+
+  <button class="fab" data-act="add" type="button">Ajouter un paiement</button>
+
+  <nav class="tabs" aria-label="Navigation">
+    <button data-act="tab" data-v="home" type="button">Accueil</button>
+    <button data-act="tab" data-v="cal" type="button">Calendrier</button>
+    <button data-act="tab" data-v="hist" type="button">Historique</button>
+    <button data-act="tab" data-v="set" type="button">Réglages</button>
+  </nav>
+
+  <div id="sheet" class="sheet-wrap" hidden>
+    <div class="sheet-backdrop" data-act="closeSheet"></div>
+    <div class="sheet" role="dialog" aria-modal="true" id="sheetBody"></div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="logic.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,541 @@
+(function () {
+  'use strict';
+  const L = window.Logic;
+  const KEY = 'revenus.v1';
+  const TYPES = { salary: 'Salaire', transport: 'Transport', tips: 'Pourboires' };
+
+  // ---------- Formats ----------
+  const brlFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+  const brl = (n) => brlFmt.format(n || 0);
+  const dShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const dLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const dMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const fs = (n) => dShort.format(new Date(n * L.DAY));
+  const fl = (n) => dLong.format(new Date(n * L.DAY));
+  const pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);
+  const ago = (n) => (n === 0 ? "aujourd'hui" : n === 1 ? 'hier' : n > 1 ? 'il y a ' + n + ' jours' : 'dans ' + -n + ' jours');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  // ---------- État ----------
+  function migrate(s) {
+    const d = L.defaults(L.todayNum());
+    return {
+      v: 1,
+      settings: Object.assign({}, d.settings, s.settings || {}),
+      payments: Array.isArray(s.payments) ? s.payments : [],
+      overrides: s.overrides && typeof s.overrides === 'object' ? s.overrides : {},
+    };
+  }
+  function load() {
+    try {
+      const raw = localStorage.getItem(KEY);
+      if (raw) return migrate(JSON.parse(raw));
+    } catch (e) {}
+    return L.defaults(L.todayNum());
+  }
+  let state = load();
+  let view = 'home';
+  let histFilter = 'all';
+  const now0 = new Date();
+  let cal = { y: now0.getFullYear(), m: now0.getMonth() };
+  let sheetState = null;
+
+  function save() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(state));
+    } catch (e) {
+      toast("Impossible d'enregistrer : le stockage du navigateur est bloqué ou plein.");
+    }
+  }
+
+  const $ = (s) => document.querySelector(s);
+  let toastTimer;
+  function toast(msg) {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), 2600);
+  }
+
+  // ---------- Accueil ----------
+  function anchorBanner(t) {
+    const s = state.settings;
+    const alt = L.parse(s.altStart);
+    if (s.altAnchor || t < alt - 7) return '';
+    const d = fs(alt);
+    const q = t >= alt ? `Le planning 12x36 a commencé le ${d}. Ce jour-là, tu as travaillé ou tu étais de repos ?` : `Le planning 12x36 commence le ${d}. Ce jour-là, tu travailles ou tu es de repos ?`;
+    return `<div class="banner"><p>${q}</p><div class="btns"><button class="btn" data-act="anchor" data-v="work" type="button">Travail</button><button class="btn alt" data-act="anchor" data-v="off" type="button">Repos</button></div></div>`;
+  }
+
+  function homeView() {
+    const t = L.todayNum();
+    const sal = L.salary(state, t);
+    const tr = L.transport(state, t);
+    const tp = L.tips(state, t);
+    const mt = L.monthTotals(state, t);
+    const all = L.allTotals(state);
+    const due = L.round2(sal.due + tr.owed);
+
+    // Salaire
+    let salMeta = `<p class="meta">Payé jusqu'au ${fs(sal.through)}, à ${brl(sal.rate)} par jour</p>`;
+    if (sal.aheadDays > 0) salMeta = `<p class="meta">Payé d'avance de ${pl(sal.aheadDays, 'jour', 'jours')}, jusqu'au ${fs(sal.through)}</p>`;
+    const salLast = sal.last ? `<p class="meta">Dernier paiement ${ago(sal.sinceLast)} : ${brl(sal.last.amount)}</p>` : `<p class="meta">Aucun salaire enregistré pour l'instant</p>`;
+
+    // Transport
+    let trFig, trNote, trMeta = '';
+    if (tr.owedDays > 0) {
+      trFig = brl(tr.owed);
+      trNote = pl(tr.owedDays, 'jour dû', 'jours dus');
+    } else {
+      trFig = pl(tr.creditDays, 'jour', 'jours');
+      trNote = tr.creditDays > 0 ? "d'avance" : 'à jour';
+      if (tr.coveredUntil != null) trMeta = `<p class="meta">${tr.uncertain ? 'Couvert au moins' : 'Couvert'} jusqu'au ${fs(tr.coveredUntil)}</p>`;
+      if (tr.uncertain) trMeta += `<p class="meta warn">Le planning 12x36 n'est pas encore confirmé : l'estimation peut changer.</p>`;
+    }
+    const trLast = tr.last ? `<p class="meta">Dernier paiement ${ago(tr.sinceLast)} : ${brl(tr.last.amount)}</p>` : `<p class="meta">Aucun transport enregistré pour l'instant</p>`;
+
+    // Pourboires
+    const max = Math.max.apply(null, tp.weekly.concat([1]));
+    const bars = tp.weekly.map((v, i) => `<div class="bar${v === 0 ? ' zero' : ''}" style="height:${v === 0 ? 6 : Math.max(10, (v / max) * 100)}%" title="${brl(v)}"></div>`).join('');
+    let tpLast = `<p class="meta">Aucun pourboire enregistré pour l'instant</p>`;
+    if (tp.last) tpLast = `<p class="meta${tp.sinceLast >= 8 ? ' warn' : ''}">Dernier partage ${ago(tp.sinceLast)} : ${brl(tp.last.amount)}</p>`;
+
+    const monthName = dMonth.format(new Date(t * L.DAY));
+    return `
+      <header class="hero">
+        <p class="dateline">${esc(fl(t).charAt(0).toUpperCase() + fl(t).slice(1))}</p>
+        <p class="lead">Le patron te doit</p>
+        <p class="big">${brl(due)}</p>
+        <div class="split"><span>Salaire <b>${brl(sal.due)}</b></span><span>Transport <b>${brl(tr.owed)}</b></span></div>
+      </header>
+      ${anchorBanner(t)}
+      <section class="block salary">
+        <h2>Salaire</h2>
+        <div class="fig-row"><span class="fig">${brl(sal.due)}</span><span class="fig-note">${pl(sal.unpaidDays, 'jour impayé', 'jours impayés')}</span></div>
+        ${salMeta}${salLast}
+      </section>
+      <section class="block transport">
+        <h2>Transport</h2>
+        <div class="fig-row"><span class="fig">${trFig}</span><span class="fig-note">${trNote}</span></div>
+        <p class="meta">${brl(tr.rate)} par jour travaillé, ${pl(tr.worked, 'jour travaillé', 'jours travaillés')} depuis le ${fs(L.parse(state.settings.trackStart))}</p>
+        ${trMeta}${trLast}
+      </section>
+      <section class="block tips">
+        <h2>Pourboires</h2>
+        <div class="fig-row"><span class="fig">${brl(tp.avg)}</span><span class="fig-note">par semaine en moyenne</span></div>
+        <div class="bars" aria-hidden="true">${bars}</div>
+        <p class="meta">8 dernières semaines, la plus récente à droite</p>
+        ${tpLast}
+      </section>
+      <section class="block" style="--bar: var(--ink)">
+        <h2>Reçu en ${esc(monthName)}</h2>
+        <div class="month-lines">
+          <div><span>Salaire</span><b>${brl(mt.salary)}</b></div>
+          <div><span>Transport</span><b>${brl(mt.transport)}</b></div>
+          <div><span>Pourboires</span><b>${brl(mt.tips)}</b></div>
+          <div class="total"><span>Total du mois</span><b>${brl(mt.total)}</b></div>
+        </div>
+        <p class="meta">Total reçu depuis le début du suivi : ${brl(all.total)}</p>
+      </section>`;
+  }
+
+  // ---------- Historique ----------
+  function histView() {
+    let list = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
+    if (histFilter !== 'all') list = list.filter((p) => p.type === histFilter);
+    const chips = [['all', 'Tout'], ['salary', 'Salaire'], ['transport', 'Transport'], ['tips', 'Pourboires']]
+      .map(([k, label]) => `<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${histFilter === k}" type="button">${label}</button>`)
+      .join('');
+    let body = '';
+    if (!list.length) {
+      body = `<div class="empty"><p><b>Aucun paiement ici</b></p><p>Quand le patron te paie, appuie sur « Ajouter un paiement ».</p></div>`;
+    } else {
+      let cur = '';
+      list.forEach((p) => {
+        const ym = p.date.slice(0, 7);
+        if (ym !== cur) {
+          cur = ym;
+          body += `<h3 class="month-title">${esc(dMonth.format(new Date(L.parse(ym + '-01') * L.DAY)))}</h3>`;
+        }
+        let t2 = '';
+        if (p.type === 'salary') t2 = pl(p.days, 'jour payé', 'jours payés');
+        else if (p.type === 'transport') t2 = pl(p.days, 'jour de transport', 'jours de transport');
+        else t2 = 'Part de la semaine';
+        if (p.note) t2 += ', ' + esc(p.note);
+        body += `<button class="item ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="bar-t"></span><span><span class="t1">${TYPES[p.type]}, ${esc(fs(L.parse(p.date)))}</span><br><span class="t2">${t2}</span></span><span class="amt">${brl(p.amount)}</span></button>`;
+      });
+    }
+    return `<div class="page"><h1>Historique</h1><p class="lede">Touche un paiement pour le modifier ou le supprimer.</p><div class="chips">${chips}</div>${body}</div>`;
+  }
+
+  // ---------- Calendrier ----------
+  function calView() {
+    const first = Date.UTC(cal.y, cal.m, 1) / L.DAY;
+    const nDays = new Date(Date.UTC(cal.y, cal.m + 1, 0)).getUTCDate();
+    const offset = (L.weekday(first) + 6) % 7;
+    const t = L.todayNum();
+    const pays = {};
+    state.payments.forEach((p) => {
+      (pays[p.date] = pays[p.date] || {})[p.type] = 1;
+    });
+    const dows = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((d) => `<div class="dow">${d}</div>`).join('');
+    let cells = '';
+    for (let i = 0; i < offset; i++) cells += '<span class="day blank"></span>';
+    let w = 0, o = 0, u = 0;
+    for (let d = 1; d <= nDays; d++) {
+      const n = first + d - 1;
+      const ds = L.fmt(n);
+      const st = L.dayStatus(n, state);
+      if (st === 'work') w++;
+      else if (st === 'off') o++;
+      else u++;
+      const dots = pays[ds] ? '<span class="pay">' + Object.keys(pays[ds]).map((k) => `<i class="${k}"></i>`).join('') + '</span>' : '';
+      const label = st === 'work' ? 'travail' : st === 'off' ? 'repos' : 'pas encore connu';
+      cells += `<button class="day ${st}${n === t ? ' today' : ''}${state.overrides[ds] ? ' edited' : ''}" data-act="day" data-d="${ds}" aria-label="${esc(fl(n))} : ${label}" type="button">${d}${dots}</button>`;
+    }
+    const title = dMonth.format(new Date(first * L.DAY));
+    return `<div class="page"><h1>Calendrier</h1><p class="lede">Touche un jour pour dire si tu as travaillé ou non.</p>
+      <div class="cal-head"><button data-act="prev" aria-label="Mois précédent" type="button">‹</button><h2>${esc(title)}</h2><button data-act="next" aria-label="Mois suivant" type="button">›</button></div>
+      <div class="grid">${dows}${cells}</div>
+      <div class="legend"><span><i class="w"></i>Travail</span><span><i class="o"></i>Repos</span><span><i class="u"></i>Pas encore connu</span></div>
+      <p class="cal-sum">Ce mois-ci : ${pl(w, 'jour travaillé', 'jours travaillés')}, ${pl(o, 'jour de repos', 'jours de repos')}${u ? ', ' + pl(u, 'jour inconnu', 'jours inconnus') : ''}.</p></div>`;
+  }
+
+  // ---------- Réglages ----------
+  function setField(label, key, type, hint, extra) {
+    const v = state.settings[key];
+    return `<div class="field"><label for="s-${key}">${label}</label><input id="s-${key}" data-set="${key}" type="${type}" ${type === 'number' ? 'step="any" inputmode="decimal"' : ''} value="${v == null ? '' : esc(v)}" ${extra || ''}>${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
+  }
+  function setView() {
+    const s = state.settings;
+    const computed = L.round2(s.monthly / s.divisor);
+    const weekdays = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+    const sel = (key, opts) => `<select id="s-${key}" data-set="${key}">${opts.map(([v, l]) => `<option value="${v}" ${String(s[key] == null ? '' : s[key]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    return `<div class="page"><h1>Réglages</h1><p class="lede">Tout est enregistré sur ce téléphone.</p>
+      <section class="group"><h2>Début</h2>
+        <div class="field"><label for="s-startDate">Premier jour de travail</label><input id="s-startDate" data-set="startDate" type="date" value="${esc(s.trackStart)}"><p class="hint">Le salaire et le transport sont comptés à partir de cette date. Tes paiements déjà saisis restent en place.</p></div>
+      </section>
+      <section class="group"><h2>Salaire</h2>
+        ${setField('Salaire mensuel (R$)', 'monthly', 'number')}
+        ${setField('Diviseur (jours du mois)', 'divisor', 'number', 'Le patron divise le salaire mensuel par ce nombre.')}
+        <div class="field"><label for="s-rateOverride">Salaire par jour (R$)</label><input id="s-rateOverride" data-set="rateOverride" type="number" step="any" inputmode="decimal" value="${s.rateOverride == null ? '' : esc(s.rateOverride)}" placeholder="${computed}"><p class="hint">Laisse vide pour utiliser ${brl(computed)} (mensuel ÷ ${s.divisor}). Remplis-le si le patron utilise un autre montant.</p></div>
+      </section>
+      <section class="group"><h2>Transport</h2>
+        ${setField('Transport par jour travaillé (R$)', 'transport', 'number')}
+        ${setField('Jours de transport déjà avancés au premier jour', 'transportCredit', 'number', 'À laisser à 0 si tu saisis tous tes paiements passés.')}
+      </section>
+      <section class="group"><h2>Planning</h2>
+        <div class="field"><label for="s-restWeekday">Jour de repos actuel</label>${sel('restWeekday', weekdays.map((d, i) => [i, d]))}</div>
+        ${setField('Début du planning 12x36', 'altStart', 'date', 'Un jour travaillé, un jour de repos.')}
+        <div class="field"><label for="s-altAnchor">Ce premier jour du 12x36</label>${sel('altAnchor', [['', 'Pas encore connu'], ['work', 'Travail'], ['off', 'Repos']])}<p class="hint">Les jours suivants alternent automatiquement.</p></div>
+      </section>
+      <section class="group"><h2>Sauvegarde</h2>
+        <div class="row-btns">
+          <button class="btn alt" data-act="export" type="button">Exporter mes données</button>
+          <button class="btn alt" data-act="import" type="button">Importer une sauvegarde</button>
+          <input id="importFile" type="file" accept="application/json" hidden>
+          <button class="btn danger" data-act="reset" type="button">Tout effacer</button>
+        </div>
+      </section></div>`;
+  }
+
+  // ---------- Rendu ----------
+  function render() {
+    const views = { home: homeView, hist: histView, cal: calView, set: setView };
+    $('#app').innerHTML = views[view]();
+    document.querySelectorAll('.tabs button').forEach((b) => (b.dataset.v === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  }
+
+  // ---------- Feuilles ----------
+  function openSheet(html) {
+    $('#sheetBody').innerHTML = html;
+    $('#sheet').hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeSheet() {
+    $('#sheet').hidden = true;
+    $('#sheetBody').innerHTML = '';
+    document.body.style.overflow = '';
+    sheetState = null;
+  }
+  const rateFor = (type) => (type === 'salary' ? L.rate(state.settings) : type === 'transport' ? state.settings.transport : 0);
+
+  function paymentSheet(p) {
+    const cur = p || { type: 'salary', date: L.fmt(L.todayNum()), days: '', amount: '', note: '' };
+    sheetState = { id: p ? p.id : null, type: cur.type, touched: !!p };
+    const seg = Object.keys(TYPES).map((k) => `<button type="button" data-act="ptype" data-v="${k}" aria-pressed="${k === cur.type}">${TYPES[k]}</button>`).join('');
+    openSheet(`<form id="payForm" novalidate>
+      <h2>${p ? 'Modifier le paiement' : 'Nouveau paiement'}</h2>
+      <p class="lede">Choisis ce que le patron t'a donné.</p>
+      <div class="seg">${seg}</div>
+      <div class="field"><label for="pDate">Date de réception</label><input id="pDate" type="date" value="${esc(cur.date)}" required></div>
+      <div class="field" id="fDays"><label for="pDays">Nombre de jours payés</label><input id="pDays" type="number" inputmode="numeric" min="1" step="1" value="${cur.days === '' || cur.days == null ? '' : esc(cur.days)}"><p class="hint" id="pHint"></p></div>
+      <div class="field"><label for="pAmount">Montant reçu (R$)</label><input id="pAmount" type="number" inputmode="decimal" step="any" min="0" value="${cur.amount === '' ? '' : esc(cur.amount)}" required></div>
+      <div class="field"><label for="pNote">Note (facultatif)</label><input id="pNote" type="text" maxlength="80" value="${esc(cur.note || '')}"></div>
+      <p class="error" id="pErr" hidden></p>
+      <div class="btns">
+        <button class="btn" type="submit">Enregistrer</button>
+        ${p ? '<button class="btn danger" type="button" data-act="delPay">Supprimer ce paiement</button>' : ''}
+        <button class="btn quiet" type="button" data-act="closeSheet">Annuler</button>
+      </div></form>`);
+    syncPaymentType();
+  }
+  function syncPaymentType() {
+    const type = sheetState.type;
+    document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === type)));
+    const needsDays = type !== 'tips';
+    $('#fDays').hidden = !needsDays;
+    $('#pHint').textContent = needsDays ? (type === 'salary' ? brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.' : brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.') : '';
+    $('#pDays').labels[0].textContent = type === 'salary' ? 'Nombre de jours de salaire payés' : 'Nombre de jours de transport payés';
+  }
+  function showErr(msg) {
+    const e = $('#pErr');
+    e.textContent = msg;
+    e.hidden = !msg;
+  }
+  function submitPayment() {
+    const type = sheetState.type;
+    const date = $('#pDate').value;
+    const amount = parseFloat($('#pAmount').value);
+    const days = parseInt($('#pDays').value, 10);
+    const note = $('#pNote').value.trim();
+    if (!date) return showErr('Indique la date de réception.');
+    if (type !== 'tips' && !(days >= 1)) return showErr('Indique le nombre de jours payés (1 ou plus).');
+    if (!(amount > 0)) return showErr('Indique le montant reçu.');
+    const p = { id: sheetState.id || uid(), type, date, amount: L.round2(amount), note };
+    if (type !== 'tips') p.days = days;
+    const i = state.payments.findIndex((x) => x.id === p.id);
+    if (i >= 0) state.payments[i] = p;
+    else state.payments.push(p);
+    save();
+    closeSheet();
+    render();
+    toast('Paiement enregistré');
+  }
+
+  function daySheet(ds) {
+    const n = L.parse(ds);
+    const s = state.settings;
+    const names = { work: 'Travail', off: 'Repos', unknown: 'Pas encore connu' };
+    const isAnchor = ds === s.altStart;
+    const lede = isAnchor ? 'Premier jour du planning 12x36 : ton choix décide du rythme des jours suivants.' : `Selon le planning : ${names[L.planned(n, s)].toLowerCase()}.`;
+    openSheet(`<h2>${esc(fl(n))}</h2><p class="lede">${lede}</p>
+      <div class="choice">
+        <button class="btn" data-act="daySet" data-v="work" data-d="${ds}" type="button">J'ai travaillé</button>
+        <button class="btn alt" data-act="daySet" data-v="off" data-d="${ds}" type="button">Repos</button>
+        <button class="btn quiet" data-act="daySet" data-v="auto" data-d="${ds}" type="button">Revenir au planning</button>
+        <button class="btn quiet" data-act="closeSheet" type="button">Fermer</button>
+      </div>`);
+  }
+  function setDay(ds, v) {
+    const s = state.settings;
+    if (ds === s.altStart) {
+      s.altAnchor = v === 'auto' ? null : v;
+      delete state.overrides[ds];
+    } else if (v === 'auto' || v === L.planned(L.parse(ds), s)) {
+      delete state.overrides[ds];
+    } else {
+      state.overrides[ds] = v;
+    }
+    save();
+    closeSheet();
+    render();
+  }
+
+  function setupSheet() {
+    const s = state.settings;
+    openSheet(`<form id="setupForm" novalidate>
+      <h2>Bienvenue</h2>
+      <p class="lede">Deux questions pour partir sur de bonnes bases. Tu pourras tout changer dans Réglages.</p>
+      <div class="field"><label for="uStart">Quel est ton premier jour de travail ?</label><input id="uStart" type="date" value="2026-11-21"><p class="hint">Si tu n'es pas sûr, mets une date proche : tu pourras la corriger dans Réglages. Ensuite, ajoute chaque paiement déjà reçu avec sa vraie date.</p></div>
+      <div class="field"><label for="uRate">Salaire par jour (R$)</label><input id="uRate" type="number" step="any" inputmode="decimal" value="${L.round2(L.rate(s))}"><p class="hint">Calculé : ${brl(s.monthly)} divisé par ${s.divisor}. Corrige-le si le patron utilise un autre montant.</p></div>
+      <div class="btns"><button class="btn" type="submit">Commencer</button><button class="btn quiet" type="button" data-act="skipSetup">Plus tard</button></div></form>`);
+  }
+  function submitSetup() {
+    const s = state.settings;
+    const start = $('#uStart').value;
+    const rate = parseFloat($('#uRate').value);
+    if (!start) return toast('Indique ton premier jour de travail.');
+    s.trackStart = start;
+    s.salaryBase = L.fmt(L.parse(start) - 1);
+    s.transportCredit = 0;
+    s.rateOverride = rate > 0 && Math.abs(rate - s.monthly / s.divisor) > 0.004 ? L.round2(rate) : null;
+    s.setupDone = true;
+    save();
+    closeSheet();
+    render();
+  }
+
+  // ---------- Événements ----------
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-act]');
+    if (!el) return;
+    const act = el.dataset.act;
+    switch (act) {
+      case 'tab':
+        view = el.dataset.v;
+        render();
+        window.scrollTo(0, 0);
+        break;
+      case 'add':
+        paymentSheet(null);
+        break;
+      case 'edit':
+        paymentSheet(state.payments.find((p) => p.id === el.dataset.id));
+        break;
+      case 'closeSheet':
+        closeSheet();
+        break;
+      case 'ptype':
+        sheetState.type = el.dataset.v;
+        syncPaymentType();
+        if (!sheetState.touched) {
+          const d = parseInt($('#pDays').value, 10);
+          $('#pAmount').value = d >= 1 && sheetState.type !== 'tips' ? L.round2(d * rateFor(sheetState.type)) : '';
+        }
+        break;
+      case 'delPay':
+        if (confirm('Supprimer ce paiement ?')) {
+          state.payments = state.payments.filter((p) => p.id !== sheetState.id);
+          save();
+          closeSheet();
+          render();
+          toast('Paiement supprimé');
+        }
+        break;
+      case 'filter':
+        histFilter = el.dataset.v;
+        render();
+        break;
+      case 'prev':
+      case 'next': {
+        cal.m += act === 'next' ? 1 : -1;
+        if (cal.m < 0) { cal.m = 11; cal.y--; }
+        if (cal.m > 11) { cal.m = 0; cal.y++; }
+        render();
+        break;
+      }
+      case 'day':
+        daySheet(el.dataset.d);
+        break;
+      case 'daySet':
+        setDay(el.dataset.d, el.dataset.v);
+        break;
+      case 'anchor':
+        state.settings.altAnchor = el.dataset.v;
+        delete state.overrides[state.settings.altStart];
+        save();
+        render();
+        toast('Planning 12x36 enregistré');
+        break;
+      case 'export': {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'mes-revenus-' + L.fmt(L.todayNum()) + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        break;
+      }
+      case 'import':
+        $('#importFile').click();
+        break;
+      case 'reset':
+        if (confirm('Effacer tous les paiements et réglages de ce téléphone ? Cette action est définitive.')) {
+          localStorage.removeItem(KEY);
+          state = L.defaults(L.todayNum());
+          save();
+          render();
+          setupSheet();
+        }
+        break;
+      case 'skipSetup':
+        state.settings.setupDone = true;
+        save();
+        closeSheet();
+        break;
+    }
+  });
+
+  document.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (e.target.id === 'payForm') submitPayment();
+    if (e.target.id === 'setupForm') submitSetup();
+  });
+
+  document.addEventListener('input', (e) => {
+    if (!sheetState) return;
+    if (e.target.id === 'pAmount') sheetState.touched = true;
+    if (e.target.id === 'pDays' && !sheetState.touched) {
+      const d = parseInt(e.target.value, 10);
+      $('#pAmount').value = d >= 1 ? L.round2(d * rateFor(sheetState.type)) : '';
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'importFile') {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try {
+          const data = JSON.parse(r.result);
+          if (!data || !Array.isArray(data.payments)) throw new Error('format');
+          if (!confirm('Remplacer les données actuelles par cette sauvegarde ?')) return;
+          state = migrate(data);
+          save();
+          render();
+          toast('Sauvegarde importée');
+        } catch (err) {
+          toast("Ce fichier n'est pas une sauvegarde valide.");
+        }
+      };
+      r.readAsText(f);
+      return;
+    }
+    const k = e.target.dataset && e.target.dataset.set;
+    if (!k) return;
+    const s = state.settings;
+    let v = e.target.value;
+    if (k === 'startDate') {
+      if (!v) return render();
+      s.trackStart = v;
+      s.salaryBase = L.fmt(L.parse(v) - 1);
+      save();
+      render();
+      return;
+    }
+    if (['monthly', 'divisor', 'transport', 'transportCredit'].includes(k)) {
+      v = parseFloat(v);
+      if (!(v >= 0) || (k === 'divisor' && v < 1)) return render();
+    } else if (k === 'rateOverride') {
+      v = v === '' ? null : parseFloat(v);
+      if (v !== null && !(v > 0)) v = null;
+    } else if (k === 'restWeekday') {
+      v = parseInt(v, 10);
+    } else if (k === 'altAnchor') {
+      v = v || null;
+    } else if (!v) {
+      return render();
+    }
+    s[k] = v;
+    save();
+    render();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && $('#sheet').hidden) render();
+  });
+
+  // ---------- Démarrage ----------
+  render();
+  if (!state.settings.setupDone) setupSheet();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+  if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+})();

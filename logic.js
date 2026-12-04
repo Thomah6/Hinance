@@ -1,0 +1,173 @@
+/* Logique pure de l'app (sans DOM) : dates, planning de travail, salaire, transport, pourboires. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Logic = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  const DAY = 86400000;
+
+  // Les dates sont manipulées comme des numéros de jour (entiers), pour éviter tout souci de fuseau horaire.
+  const parse = (s) => {
+    const [y, m, d] = s.split('-').map(Number);
+    return Date.UTC(y, m - 1, d) / DAY;
+  };
+  const fmt = (n) => {
+    const t = new Date(n * DAY);
+    return t.getUTCFullYear() + '-' + String(t.getUTCMonth() + 1).padStart(2, '0') + '-' + String(t.getUTCDate()).padStart(2, '0');
+  };
+  const weekday = (n) => new Date(n * DAY).getUTCDay(); // 0 = dimanche
+  const todayNum = () => {
+    const d = new Date();
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
+  };
+  const round2 = (x) => Math.round(x * 100) / 100;
+
+  function defaults(today) {
+    return {
+      v: 1,
+      settings: {
+        monthly: 2160,
+        divisor: 30,
+        rateOverride: null,
+        transport: 10.6,
+        restWeekday: 3, // mercredi
+        altStart: '2026-12-16',
+        altAnchor: null, // 'work' | 'off' | null : statut du premier jour du 12x36
+        salaryBase: fmt(today), // dernier jour couvert par le dernier salaire reçu
+        trackStart: fmt(today), // début du suivi du transport
+        transportCredit: 0, // jours de transport déjà avancés au début du suivi
+        setupDone: false,
+      },
+      payments: [],
+      overrides: {},
+    };
+  }
+
+  const rate = (s) => (s.rateOverride != null && s.rateOverride > 0 ? s.rateOverride : s.monthly / s.divisor);
+
+  // Statut prévu d'un jour : 'work' | 'off' | 'unknown'
+  function planned(n, s) {
+    const alt = parse(s.altStart);
+    if (n >= alt) {
+      if (!s.altAnchor) return 'unknown';
+      const same = (((n - alt) % 2) + 2) % 2 === 0;
+      const anchorWork = s.altAnchor === 'work';
+      return same === anchorWork ? 'work' : 'off';
+    }
+    return weekday(n) === s.restWeekday ? 'off' : 'work';
+  }
+
+  function dayStatus(n, st) {
+    const o = st.overrides[fmt(n)];
+    return o || planned(n, st.settings);
+  }
+
+  function countWork(a, b, st) {
+    let c = 0;
+    for (let n = a; n <= b; n++) if (dayStatus(n, st) === 'work') c++;
+    return c;
+  }
+
+  const ofType = (st, type) => st.payments.filter((p) => p.type === type);
+  const sumDays = (st, type) => ofType(st, type).reduce((a, p) => a + (+p.days || 0), 0);
+  const sumAmount = (list) => round2(list.reduce((a, p) => a + (+p.amount || 0), 0));
+  function lastOf(st, type) {
+    const list = ofType(st, type).slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return list.length ? list[list.length - 1] : null;
+  }
+
+  function salary(st, today) {
+    const s = st.settings;
+    const r = rate(s);
+    const through = parse(s.salaryBase) + sumDays(st, 'salary');
+    const unpaid = Math.max(0, today - through);
+    const last = lastOf(st, 'salary');
+    return {
+      rate: r,
+      through,
+      unpaidDays: unpaid,
+      due: round2(unpaid * r),
+      aheadDays: Math.max(0, through - today),
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+    };
+  }
+
+  function transport(st, today) {
+    const s = st.settings;
+    const paidDays = (+s.transportCredit || 0) + sumDays(st, 'transport');
+    const track = parse(s.trackStart);
+    const worked = today >= track ? countWork(track, today, st) : 0;
+    const balance = paidDays - worked;
+    let coveredUntil = null;
+    let uncertain = false;
+    if (balance === 0) coveredUntil = today;
+    if (balance > 0) {
+      let rem = balance;
+      let n = today;
+      let guard = 0;
+      while (rem > 0 && guard < 800) {
+        n++;
+        guard++;
+        const d = dayStatus(n, st);
+        if (d === 'unknown') {
+          uncertain = true;
+          n = n - 1;
+          break;
+        }
+        if (d === 'work') rem--;
+      }
+      coveredUntil = n;
+    }
+    const last = lastOf(st, 'transport');
+    return {
+      rate: s.transport,
+      paidDays,
+      worked,
+      balance,
+      owedDays: balance < 0 ? -balance : 0,
+      owed: round2(Math.max(0, -balance) * s.transport),
+      creditDays: Math.max(0, balance),
+      coveredUntil,
+      uncertain,
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+    };
+  }
+
+  function tips(st, today) {
+    const list = ofType(st, 'tips');
+    const weekly = [];
+    for (let i = 7; i >= 0; i--) {
+      const end = today - i * 7;
+      const start = end - 6;
+      weekly.push(sumAmount(list.filter((p) => parse(p.date) >= start && parse(p.date) <= end)));
+    }
+    const last = lastOf(st, 'tips');
+    return {
+      weekly,
+      avg: round2(weekly.reduce((a, b) => a + b, 0) / 8),
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+      total: sumAmount(list),
+    };
+  }
+
+  function monthTotals(st, today) {
+    const ym = fmt(today).slice(0, 7);
+    const by = { salary: 0, transport: 0, tips: 0 };
+    st.payments.forEach((p) => {
+      if (p.date.slice(0, 7) === ym) by[p.type] = round2(by[p.type] + (+p.amount || 0));
+    });
+    return { ...by, total: round2(by.salary + by.transport + by.tips) };
+  }
+
+  function allTotals(st) {
+    const by = { salary: 0, transport: 0, tips: 0 };
+    st.payments.forEach((p) => {
+      by[p.type] = round2(by[p.type] + (+p.amount || 0));
+    });
+    return { ...by, total: round2(by.salary + by.transport + by.tips) };
+  }
+
+  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, transport, tips, monthTotals, allTotals };
+});
