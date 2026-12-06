@@ -161,6 +161,25 @@
     return { ...by, total: round2(by.salary + by.transport + by.tips) };
   }
 
+  // Totaux reçus par mois sur les n derniers mois (le dernier = mois en cours).
+  function monthlySeries(st, today, n) {
+    const d = new Date(today * DAY);
+    const y = d.getUTCFullYear();
+    const m = d.getUTCMonth();
+    const out = [];
+    for (let i = n - 1; i >= 0; i--) {
+      const first = new Date(Date.UTC(y, m - i, 1));
+      const ym = first.getUTCFullYear() + '-' + String(first.getUTCMonth() + 1).padStart(2, '0');
+      const by = { ym, first: first.getTime() / DAY, salary: 0, transport: 0, tips: 0 };
+      st.payments.forEach((p) => {
+        if (p.date.slice(0, 7) === ym) by[p.type] = round2(by[p.type] + (+p.amount || 0));
+      });
+      by.total = round2(by.salary + by.transport + by.tips);
+      out.push(by);
+    }
+    return out;
+  }
+
   function allTotals(st) {
     const by = { salary: 0, transport: 0, tips: 0 };
     st.payments.forEach((p) => {
@@ -169,5 +188,5 @@
     return { ...by, total: round2(by.salary + by.transport + by.tips) };
   }
 
-  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, transport, tips, monthTotals, allTotals };
+  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, transport, tips, monthTotals, monthlySeries, allTotals };
 });

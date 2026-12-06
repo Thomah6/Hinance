@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Mes revenus</title>
-  <meta name="theme-color" content="#1E4DB7">
+  <meta name="theme-color" content="#090f15">
   <meta name="description" content="Suivi des salaires, du transport et des pourboires reçus.">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icon-192.png">
@@ -16,13 +16,12 @@
 <body>
   <main id="app" aria-live="polite"></main>
 
-  <button class="fab" data-act="add" type="button">Ajouter un paiement</button>
-
   <nav class="tabs" aria-label="Navigation">
-    <button data-act="tab" data-v="home" type="button">Accueil</button>
-    <button data-act="tab" data-v="cal" type="button">Calendrier</button>
-    <button data-act="tab" data-v="hist" type="button">Historique</button>
-    <button data-act="tab" data-v="set" type="button">Réglages</button>
+    <button data-act="tab" data-v="home" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg><span>Accueil</span></button>
+    <button data-act="tab" data-v="cal" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><span>Calendrier</span></button>
+    <button class="plus" data-act="add" type="button" aria-label="Ajouter un paiement"><span class="plus-c"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></button>
+    <button data-act="tab" data-v="hist" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 9h6M9 13h4"/></svg><span>Historique</span></button>
+    <button data-act="tab" data-v="set" type="button"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Réglages</span></button>
   </nav>
 
   <div id="sheet" class="sheet-wrap" hidden>

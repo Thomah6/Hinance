@@ -1,5 +1,5 @@
 // Service worker : l'app fonctionne hors ligne une fois ouverte une première fois.
-const CACHE = 'revenus-v2';
+const CACHE = 'revenus-v4';
 const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -69,75 +69,156 @@
     return `<div class="banner"><p>${q}</p><div class="btns"><button class="btn" data-act="anchor" data-v="work" type="button">Travail</button><button class="btn alt" data-act="anchor" data-v="off" type="button">Repos</button></div></div>`;
   }
 
+  // ---------- Icônes (SVG en trait) ----------
+  const ICONS = {
+    home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/>',
+    cal: '<rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+    hist: '<path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 9h6M9 13h4"/>',
+    set: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    salary: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 10h.01M18 14h.01"/>',
+    transport: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 11h15M8 20.5v-3M16 20.5v-3M8 14.2h.01M16 14.2h.01"/>',
+    tips: '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7"/><path d="M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
+  };
+  const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
+  const dMonthShort = new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' });
+  const dMonthName = new Intl.DateTimeFormat('fr-FR', { month: 'long', timeZone: 'UTC' });
+  const WD = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+  let selBar = -1; // -1 = mois en cours
+  let intro = true; // animation d'entrée une seule fois
+
+  function dots(n, cls, max) {
+    const cap = max || 15;
+    if (!(n > 0)) return '';
+    let h = '';
+    for (let i = 0; i < Math.min(n, cap); i++) h += `<i class="${cls}"></i>`;
+    if (n > cap) h += `<b class="more">+${n - cap}</b>`;
+    return `<div class="dots" aria-hidden="true">${h}</div>`;
+  }
+
+  function weekStrip(t) {
+    let h = '';
+    for (let i = 0; i < 7; i++) {
+      const n = t + i;
+      const st = L.dayStatus(n, state);
+      const lbl = st === 'work' ? 'Travail' : st === 'off' ? 'Repos' : 'À voir';
+      h += `<button class="pill ${st}${i === 0 ? ' today' : ''}" data-act="day" data-d="${L.fmt(n)}" type="button" aria-label="${esc(fl(n))} : ${lbl}"><span class="wd">${WD[L.weekday(n)]}</span><span class="dn">${new Date(n * L.DAY).getUTCDate()}</span><span class="st">${lbl}</span></button>`;
+    }
+    return h;
+  }
+
+  function monthChart(series, sel) {
+    const max = Math.max.apply(null, series.map((s) => s.total).concat([1]));
+    const H = 124;
+    const hh = (v) => (v > 0 ? Math.max(4, Math.round((v / max) * H)) : 0);
+    const cols = series
+      .map((s, i) => {
+        const label = dMonthShort.format(new Date(s.first * L.DAY)).replace('.', '');
+        const segs = ['tips', 'transport', 'salary'].map((k) => (s[k] > 0 ? `<i class="sg ${k}" style="height:${hh(s[k])}px"></i>` : '')).join('');
+        return `<button class="col${i === sel ? ' on' : ''}" data-act="bar" data-i="${i}" type="button" aria-pressed="${i === sel}" aria-label="${esc(dMonthName.format(new Date(s.first * L.DAY)))} : ${esc(brl(s.total))}"><span class="stack">${segs || '<i class="sg none"></i>'}</span><span class="lb">${esc(label)}</span></button>`;
+      })
+      .join('');
+    const s = series[sel];
+    const name = dMonthName.format(new Date(s.first * L.DAY));
+    const line = (k, label) => `<div class="lg"><i class="sw ${k}"></i><span>${label}</span><b>${brl(s[k])}</b></div>`;
+    return `<div class="chart${intro ? ' intro' : ''}">${cols}</div>
+      <div class="chart-cap"><p class="cap-t"><span style="text-transform:capitalize">${esc(name)}</span><b>${brl(s.total)}</b></p>${line('salary', 'Salaire')}${line('transport', 'Transport')}${line('tips', 'Pourboires')}</div>`;
+  }
+
   function homeView() {
     const t = L.todayNum();
     const sal = L.salary(state, t);
     const tr = L.transport(state, t);
     const tp = L.tips(state, t);
-    const mt = L.monthTotals(state, t);
+    const series = L.monthlySeries(state, t, 6);
+    const sel = selBar < 0 || selBar > 5 ? 5 : selBar;
     const all = L.allTotals(state);
     const due = L.round2(sal.due + tr.owed);
 
     // Salaire
-    let salMeta = `<p class="meta">Payé jusqu'au ${fs(sal.through)}, à ${brl(sal.rate)} par jour</p>`;
-    if (sal.aheadDays > 0) salMeta = `<p class="meta">Payé d'avance de ${pl(sal.aheadDays, 'jour', 'jours')}, jusqu'au ${fs(sal.through)}</p>`;
-    const salLast = sal.last ? `<p class="meta">Dernier paiement ${ago(sal.sinceLast)} : ${brl(sal.last.amount)}</p>` : `<p class="meta">Aucun salaire enregistré pour l'instant</p>`;
+    let salMeta = `Payé jusqu'au ${fs(sal.through)}, à ${brl(sal.rate)} par jour`;
+    if (sal.aheadDays > 0) salMeta = `Payé d'avance de ${pl(sal.aheadDays, 'jour', 'jours')}, jusqu'au ${fs(sal.through)}`;
+    const salLast = sal.last ? `Dernier paiement ${ago(sal.sinceLast)} : ${brl(sal.last.amount)}` : "Aucun salaire enregistré pour l'instant";
 
     // Transport
-    let trFig, trNote, trMeta = '';
+    let trFig, trNote, trDots = '', trMeta = '', warn = '';
     if (tr.owedDays > 0) {
       trFig = brl(tr.owed);
       trNote = pl(tr.owedDays, 'jour dû', 'jours dus');
+      trDots = dots(tr.owedDays, 'owed');
     } else {
       trFig = pl(tr.creditDays, 'jour', 'jours');
       trNote = tr.creditDays > 0 ? "d'avance" : 'à jour';
-      if (tr.coveredUntil != null) trMeta = `<p class="meta">${tr.uncertain ? 'Couvert au moins' : 'Couvert'} jusqu'au ${fs(tr.coveredUntil)}</p>`;
-      if (tr.uncertain) trMeta += `<p class="meta warn">Le planning 12x36 n'est pas encore confirmé : l'estimation peut changer.</p>`;
+      trDots = dots(tr.creditDays, 'ok');
+      if (tr.coveredUntil != null) trMeta = `${tr.uncertain ? 'Couvert au moins' : 'Couvert'} jusqu'au ${fs(tr.coveredUntil)}`;
+      if (tr.uncertain) warn = `<p class="meta warn">Le planning 12x36 n'est pas encore confirmé : l'estimation peut changer.</p>`;
     }
-    const trLast = tr.last ? `<p class="meta">Dernier paiement ${ago(tr.sinceLast)} : ${brl(tr.last.amount)}</p>` : `<p class="meta">Aucun transport enregistré pour l'instant</p>`;
+    const trLast = tr.last ? `Dernier paiement ${ago(tr.sinceLast)} : ${brl(tr.last.amount)}` : "Aucun transport enregistré pour l'instant";
 
     // Pourboires
     const max = Math.max.apply(null, tp.weekly.concat([1]));
-    const bars = tp.weekly.map((v, i) => `<div class="bar${v === 0 ? ' zero' : ''}" style="height:${v === 0 ? 6 : Math.max(10, (v / max) * 100)}%" title="${brl(v)}"></div>`).join('');
-    let tpLast = `<p class="meta">Aucun pourboire enregistré pour l'instant</p>`;
-    if (tp.last) tpLast = `<p class="meta${tp.sinceLast >= 8 ? ' warn' : ''}">Dernier partage ${ago(tp.sinceLast)} : ${brl(tp.last.amount)}</p>`;
+    const bars = tp.weekly.map((v) => `<div class="bar${v === 0 ? ' zero' : ''}" style="height:${v === 0 ? 6 : Math.max(10, (v / max) * 100)}%" title="${esc(brl(v))}"></div>`).join('');
+    let tpLast = "Aucun pourboire enregistré pour l'instant";
+    if (tp.last) tpLast = `Dernier partage ${ago(tp.sinceLast)} : ${brl(tp.last.amount)}`;
 
-    const monthName = dMonth.format(new Date(t * L.DAY));
+    // En-tête
+    const dl = fl(t);
+    const salShare = due > 0 ? sal.due : 0;
+    const trShare = due > 0 ? tr.owed : 0;
+    const split = due > 0 ? `<div class="splitbar" aria-hidden="true"><i class="s" style="flex:${salShare || 0.0001}"></i><i class="t" style="flex:${trShare || 0.0001}"></i></div>` : '';
+    const heroLine = due > 0 ? `<div class="split"><span><i class="sw salary"></i>Salaire <b>${brl(sal.due)}</b></span><span><i class="sw transport"></i>Transport <b>${brl(tr.owed)}</b></span></div>` : `<p class="split ok">Tout est payé jusqu'à aujourd'hui.</p>`;
+
+    // Derniers paiements
+    const recent = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1)).slice(0, 3);
+    const rows = recent.length
+      ? recent
+          .map((p) => {
+            const sub = p.type === 'tips' ? 'Part de la semaine' : pl(p.days, p.type === 'salary' ? 'jour payé' : 'jour de transport', p.type === 'salary' ? 'jours payés' : 'jours de transport');
+            return `<button class="row ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span class="rt"><b>${TYPES[p.type]}</b><small>${esc(fs(L.parse(p.date)))}, ${sub}</small></span><span class="amt">${brl(p.amount)}</span></button>`;
+          })
+          .join('')
+      : `<div class="empty"><p><b>Aucun paiement pour l'instant</b></p><p>Appuie sur « + » pour enregistrer ton premier paiement.</p></div>`;
+
     return `
       <header class="hero">
-        <p class="dateline">${esc(fl(t).charAt(0).toUpperCase() + fl(t).slice(1))}</p>
+        <p class="dateline">${esc(dl.charAt(0).toUpperCase() + dl.slice(1))}</p>
         <p class="lead">Le patron te doit</p>
         <p class="big">${brl(due)}</p>
-        <div class="split"><span>Salaire <b>${brl(sal.due)}</b></span><span>Transport <b>${brl(tr.owed)}</b></span></div>
+        ${split}${heroLine}
       </header>
       ${anchorBanner(t)}
-      <section class="block salary">
-        <h2>Salaire</h2>
-        <div class="fig-row"><span class="fig">${brl(sal.due)}</span><span class="fig-note">${pl(sal.unpaidDays, 'jour impayé', 'jours impayés')}</span></div>
-        ${salMeta}${salLast}
+      <section class="card" aria-label="Les 7 prochains jours">
+        <h2>7 prochains jours</h2>
+        <div class="strip">${weekStrip(t)}</div>
       </section>
-      <section class="block transport">
-        <h2>Transport</h2>
-        <div class="fig-row"><span class="fig">${trFig}</span><span class="fig-note">${trNote}</span></div>
+      <section class="stream salary">
+        <div class="s-head"><span class="ico">${icon('salary')}</span><h2>Salaire</h2><span class="s-note">${pl(sal.unpaidDays, 'jour impayé', 'jours impayés')}</span></div>
+        <p class="s-fig">${brl(sal.due)}</p>
+        ${dots(sal.unpaidDays, 'owed')}
+        <p class="meta">${esc(salMeta)}</p><p class="meta">${esc(salLast)}</p>
+      </section>
+      <section class="stream transport">
+        <div class="s-head"><span class="ico">${icon('transport')}</span><h2>Transport</h2><span class="s-note">${esc(trNote)}</span></div>
+        <p class="s-fig">${esc(trFig)}</p>
+        ${trDots}
         <p class="meta">${brl(tr.rate)} par jour travaillé, ${pl(tr.worked, 'jour travaillé', 'jours travaillés')} depuis le ${fs(L.parse(state.settings.trackStart))}</p>
-        ${trMeta}${trLast}
+        ${trMeta ? `<p class="meta">${esc(trMeta)}</p>` : ''}${warn}<p class="meta">${esc(trLast)}</p>
       </section>
-      <section class="block tips">
-        <h2>Pourboires</h2>
-        <div class="fig-row"><span class="fig">${brl(tp.avg)}</span><span class="fig-note">par semaine en moyenne</span></div>
+      <section class="stream tips">
+        <div class="s-head"><span class="ico">${icon('tips')}</span><h2>Pourboires</h2><span class="s-note">moyenne par semaine</span></div>
+        <p class="s-fig">${brl(tp.avg)}</p>
         <div class="bars" aria-hidden="true">${bars}</div>
-        <p class="meta">8 dernières semaines, la plus récente à droite</p>
-        ${tpLast}
+        <p class="meta">8 dernières semaines, la plus récente à droite</p><p class="meta${tp.last && tp.sinceLast >= 8 ? ' warn' : ''}">${esc(tpLast)}</p>
       </section>
-      <section class="block" style="--bar: var(--ink)">
-        <h2>Reçu en ${esc(monthName)}</h2>
-        <div class="month-lines">
-          <div><span>Salaire</span><b>${brl(mt.salary)}</b></div>
-          <div><span>Transport</span><b>${brl(mt.transport)}</b></div>
-          <div><span>Pourboires</span><b>${brl(mt.tips)}</b></div>
-          <div class="total"><span>Total du mois</span><b>${brl(mt.total)}</b></div>
-        </div>
+      <section class="card">
+        <h2>Revenus des 6 derniers mois</h2>
+        ${monthChart(series, sel)}
         <p class="meta">Total reçu depuis le début du suivi : ${brl(all.total)}</p>
+      </section>
+      <section class="card">
+        <div class="card-head"><h2>Derniers paiements</h2><button class="link" data-act="tab" data-v="hist" type="button">Tout voir</button></div>
+        <div class="rows">${rows}</div>
       </section>`;
   }
 
@@ -164,7 +245,7 @@
         else if (p.type === 'transport') t2 = pl(p.days, 'jour de transport', 'jours de transport');
         else t2 = 'Part de la semaine';
         if (p.note) t2 += ', ' + esc(p.note);
-        body += `<button class="item ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="bar-t"></span><span><span class="t1">${TYPES[p.type]}, ${esc(fs(L.parse(p.date)))}</span><br><span class="t2">${t2}</span></span><span class="amt">${brl(p.amount)}</span></button>`;
+        body += `<button class="item ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span><span class="t1">${TYPES[p.type]}, ${esc(fs(L.parse(p.date)))}</span><br><span class="t2">${t2}</span></span><span class="amt">${brl(p.amount)}</span></button>`;
       });
     }
     return `<div class="page"><h1>Historique</h1><p class="lede">Touche un paiement pour le modifier ou le supprimer.</p><div class="chips">${chips}</div>${body}</div>`;
@@ -245,6 +326,7 @@
   function render() {
     const views = { home: homeView, hist: histView, cal: calView, set: setView };
     $('#app').innerHTML = views[view]();
+    if (view === 'home') intro = false;
     document.querySelectorAll('.tabs button').forEach((b) => (b.dataset.v === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   }
 
@@ -404,6 +486,11 @@
           render();
           toast('Paiement supprimé');
         }
+        break;
+      case 'bar':
+        selBar = parseInt(el.dataset.i, 10);
+        intro = false;
+        render();
         break;
       case 'filter':
         histFilter = el.dataset.v;
