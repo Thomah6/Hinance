@@ -20,6 +20,7 @@
     return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY;
   };
   const round2 = (x) => Math.round(x * 100) / 100;
+  const round1 = (x) => Math.round(x * 10) / 10;
 
   function defaults(today) {
     return {
@@ -76,23 +77,6 @@
     return list.length ? list[list.length - 1] : null;
   }
 
-  function salary(st, today) {
-    const s = st.settings;
-    const r = rate(s);
-    const through = parse(s.salaryBase) + sumDays(st, 'salary');
-    const unpaid = Math.max(0, today - through);
-    const last = lastOf(st, 'salary');
-    return {
-      rate: r,
-      through,
-      unpaidDays: unpaid,
-      due: round2(unpaid * r),
-      aheadDays: Math.max(0, through - today),
-      last,
-      sinceLast: last ? today - parse(last.date) : null,
-    };
-  }
-
   // Avances (adiantamento) : ne touchent pas aux jours travaillés, déduites sur le mois en cours.
   function advances(st, today) {
     const ym = fmt(today).slice(0, 7);
@@ -104,6 +88,31 @@
       currentMonth,
       monthCount: monthList.length,
       total: sumAmount(list),
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+    };
+  }
+
+  function salary(st, today) {
+    const s = st.settings;
+    const r = rate(s);
+    const through = parse(s.salaryBase) + sumDays(st, 'salary');
+    const unpaid = Math.max(0, today - through);
+    const due = round2(unpaid * r);
+    const adv = advances(st, today);
+    const advanceDaysEq = r > 0 ? round1(adv.currentMonth / r) : 0;
+    const netUnpaidDays = Math.max(0, round1(unpaid - advanceDaysEq));
+    const netDue = round2(Math.max(0, due - adv.currentMonth));
+    const last = lastOf(st, 'salary');
+    return {
+      rate: r,
+      through,
+      unpaidDays: unpaid,
+      due,
+      advanceDaysEq,
+      netUnpaidDays,
+      netDue,
+      aheadDays: Math.max(0, through - today),
       last,
       sinceLast: last ? today - parse(last.date) : null,
     };
@@ -244,5 +253,5 @@
     return { ...by, total: round2(by.salary + by.advance + by.transport + by.tips + by.thirteenth) };
   }
 
-  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, advances, transport, tips, thirteenth, monthTotals, monthlySeries, allTotals };
+  return { DAY, parse, fmt, weekday, todayNum, round2, round1, defaults, rate, planned, dayStatus, countWork, salary, advances, transport, tips, thirteenth, monthTotals, monthlySeries, allTotals };
 });
