@@ -2,6 +2,10 @@
   'use strict';
   const L = window.Logic;
   const KEY = 'revenus.v1';
+  const CHAT_KEY = 'revenus.chat.cfg.v1';
+  const DEFAULT_AI_URL = 'https://api.llmapi.ai/v1';
+  const DEFAULT_AI_MODEL = 'gpt-4o-mini';
+
   const TYPES = {
     salary: 'Salaire',
     advance: 'Avance',
@@ -47,6 +51,7 @@
   const now0 = new Date();
   let cal = { y: now0.getFullYear(), m: now0.getMonth() };
   let sheetState = null;
+  let chatHistory = []; // [{ role: 'user'|'assistant', content: '...' }]
 
   function save() {
     try {
@@ -88,6 +93,7 @@
     transport: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 11h15M8 20.5v-3M16 20.5v-3M8 14.2h.01M16 14.2h.01"/>',
     tips: '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7"/><path d="M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
     thirteenth: '<path d="M12 3l2.6 5.3 5.9.8-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.8z"/>',
+    chat: '<path d="M20 14a3 3 0 0 1-3 3H8l-4 4V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.salary}</svg>`;
 
@@ -385,10 +391,22 @@
   }
 
   // ---------- Rendu ----------
+  function ensureChatTab() {
+    const tabs = document.querySelector('.tabs');
+    if (!tabs || tabs.querySelector('[data-act="chat"]')) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.dataset.act = 'chat';
+    btn.setAttribute('aria-label', 'Assistant IA');
+    btn.innerHTML = `${icon('chat')}<span>IA</span>`;
+    tabs.appendChild(btn);
+  }
+
   function render() {
     const views = { home: homeView, hist: histView, cal: calView, set: setView };
     $('#app').innerHTML = views[view]();
     if (view === 'home') intro = false;
+    ensureChatTab();
     document.querySelectorAll('.tabs button').forEach((b) => (b.dataset.v === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   }
 
@@ -513,6 +531,148 @@
     render();
   }
 
+  // ---------- Chat IA ----------
+  function loadAiCfg() {
+    try {
+      const cfg = JSON.parse(localStorage.getItem(CHAT_KEY) || '{}');
+      return {
+        baseUrl: cfg.baseUrl || DEFAULT_AI_URL,
+        model: cfg.model || DEFAULT_AI_MODEL,
+        apiKey: cfg.apiKey || '',
+      };
+    } catch (e) {
+      return { baseUrl: DEFAULT_AI_URL, model: DEFAULT_AI_MODEL, apiKey: '' };
+    }
+  }
+  function saveAiCfg(cfg) {
+    localStorage.setItem(CHAT_KEY, JSON.stringify(cfg));
+  }
+
+  function buildAppContext() {
+    const t = L.todayNum();
+    const sal = L.salary(state, t);
+    const adv = L.advances(state, t);
+    const tr = L.transport(state, t);
+    const tp = L.tips(state, t);
+    const th = L.thirteenth(state, t);
+    const month = L.monthTotals(state, t);
+    const recentPayments = state.payments
+      .slice()
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+      .slice(0, 25);
+
+    return {
+      today: L.fmt(t),
+      currency: 'BRL',
+      settings: state.settings,
+      computed: {
+        salary: {
+          rate: sal.rate,
+          through: L.fmt(sal.through),
+          unpaidDays: sal.unpaidDays,
+          dueGross: sal.due,
+          advanceDaysEq: sal.advanceDaysEq,
+          netUnpaidDays: sal.netUnpaidDays,
+          netDue: sal.netDue,
+          aheadDays: sal.aheadDays,
+        },
+        advances: {
+          currentMonth: adv.currentMonth,
+          monthCount: adv.monthCount,
+          total: adv.total,
+        },
+        transport: {
+          rate: tr.rate,
+          paidDays: tr.paidDays,
+          worked: tr.worked,
+          balance: tr.balance,
+          owedDays: tr.owedDays,
+          owed: tr.owed,
+          creditDays: tr.creditDays,
+          coveredUntil: tr.coveredUntil ? L.fmt(tr.coveredUntil) : null,
+          uncertain: tr.uncertain,
+        },
+        tips: { avgWeekly8w: tp.avg, total: tp.total, weekly: tp.weekly },
+        thirteenth: th,
+        currentMonthTotals: month,
+      },
+      recentPayments,
+      overridesCount: Object.keys(state.overrides || {}).length,
+    };
+  }
+
+  async function askAppAssistant(userText) {
+    const cfg = loadAiCfg();
+    if (!cfg.apiKey) throw new Error('Ajoute ta clé API dans les réglages du chat.');
+
+    const endpoint = cfg.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+    const systemPrompt = [
+      "Tu es l'assistant intégré de l'application de suivi de revenus de l'utilisateur (en BRL / R$).",
+      'Réponds en français, de façon claire et concise.',
+      'Base-toi UNIQUEMENT sur le JSON CONTEXTE ci-dessous pour répondre sur son état, ses jours impayés, avances, transport, pourboires, 13e mois et paiements.',
+      "Si une info manque dans le contexte, dis-le clairement au lieu d'inventer.",
+      'CONTEXTE_APP_JSON: ' + JSON.stringify(buildAppContext()),
+    ].join('\n');
+
+    chatHistory.push({ role: 'user', content: userText });
+    const messages = [{ role: 'system', content: systemPrompt }, ...chatHistory.slice(-10)];
+
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + cfg.apiKey,
+      },
+      body: JSON.stringify({
+        model: cfg.model,
+        messages,
+        temperature: 0.2,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`API ${res.status} : ${errText.slice(0, 180)}`);
+    }
+    const data = await res.json();
+    const reply = data?.choices?.[0]?.message?.content?.trim() || 'Réponse vide.';
+    chatHistory.push({ role: 'assistant', content: reply });
+    return reply;
+  }
+
+  function renderChatLog() {
+    const log = $('#chatLog');
+    if (!log) return;
+    log.innerHTML = chatHistory.length
+      ? chatHistory.map((m) => `<div class="chat-msg ${m.role}"><b>${m.role === 'user' ? 'Toi' : 'Assistant'}</b><p>${esc(m.content)}</p></div>`).join('')
+      : `<p class="hint">Demande-moi par exemple : « Combien il me doit net ? », « Explique mes quasi-jours impayés » ou « Où en est mon 13e mois ? »</p>`;
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function chatSheet() {
+    const cfg = loadAiCfg();
+    openSheet(`
+      <h2>Assistant revenus</h2>
+      <details class="chat-cfg"${cfg.apiKey ? '' : ' open'}>
+        <summary>Réglages API</summary>
+        <div class="field"><label for="aiUrl">Base URL</label><input id="aiUrl" type="url" value="${esc(cfg.baseUrl)}"></div>
+        <div class="field"><label for="aiModel">Modèle</label><input id="aiModel" type="text" value="${esc(cfg.model)}"></div>
+        <div class="field"><label for="aiKey">Clé API</label><input id="aiKey" type="password" value="${esc(cfg.apiKey)}" placeholder="llmapi_..."></div>
+        <button class="btn alt" type="button" data-act="saveAi">Enregistrer la clé</button>
+      </details>
+      <div class="chat-log" id="chatLog"></div>
+      <form id="chatForm" class="chat-form">
+        <input id="chatInput" type="text" placeholder="Pose une question sur ton état..." autocomplete="off" required>
+        <button class="btn" type="submit">Envoyer</button>
+      </form>
+      <div class="btns">
+        <button class="btn quiet" type="button" data-act="clearChat">Effacer le chat</button>
+        <button class="btn quiet" type="button" data-act="closeSheet">Fermer</button>
+      </div>
+    `);
+    renderChatLog();
+  }
+
   // ---------- Événements ----------
   document.addEventListener('click', (e) => {
     const el = e.target.closest('[data-act]');
@@ -523,6 +683,22 @@
         view = el.dataset.v;
         render();
         window.scrollTo(0, 0);
+        break;
+      case 'chat':
+        chatSheet();
+        break;
+      case 'saveAi':
+        saveAiCfg({
+          baseUrl: ($('#aiUrl')?.value || DEFAULT_AI_URL).trim(),
+          model: ($('#aiModel')?.value || DEFAULT_AI_MODEL).trim(),
+          apiKey: ($('#aiKey')?.value || '').trim(),
+        });
+        toast('Config IA enregistrée');
+        break;
+      case 'clearChat':
+        chatHistory = [];
+        renderChatLog();
+        toast('Historique du chat effacé');
         break;
       case 'add':
         paymentSheet(null);
@@ -612,10 +788,31 @@
     }
   });
 
-  document.addEventListener('submit', (e) => {
+  document.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (e.target.id === 'payForm') submitPayment();
-    if (e.target.id === 'setupForm') submitSetup();
+    if (e.target.id === 'payForm') return submitPayment();
+    if (e.target.id === 'setupForm') return submitSetup();
+    if (e.target.id === 'chatForm') {
+      const input = $('#chatInput');
+      const btn = e.target.querySelector('button[type="submit"]');
+      const q = (input?.value || '').trim();
+      if (!q) return;
+      input.value = '';
+      if (btn) btn.disabled = true;
+      chatHistory.push({ role: 'assistant', content: 'Réflexion…' });
+      const pendingIdx = chatHistory.length - 1;
+      renderChatLog();
+      try {
+        // Retire le placeholder avant l'appel pour ne pas le polluer dans l'historique
+        chatHistory.splice(pendingIdx, 1);
+        await askAppAssistant(q);
+      } catch (err) {
+        chatHistory.push({ role: 'assistant', content: 'Erreur : ' + (err?.message || err) });
+      } finally {
+        if (btn) btn.disabled = false;
+        renderChatLog();
+      }
+    }
   });
 
   document.addEventListener('input', (e) => {
@@ -681,78 +878,6 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && $('#sheet').hidden) render();
   });
-  const CHAT_KEY = 'llmapi_e5104d803d44c9ba723c568e0bb3bf21bc3d3dec0139fd8a185d7c1a2c55b2cb';
-  const DEFAULT_AI_URL = 'https://api.llmapi.ai/v1';
-  const DEFAULT_AI_MODEL = 'gpt-4o-mini'; // ajuste selon le modèle dispo sur llmapi.ai
-
-  function loadAiCfg() {
-    try {
-      const cfg = JSON.parse(localStorage.getItem(CHAT_KEY) || '{}');
-      return {
-        baseUrl: cfg.baseUrl || DEFAULT_AI_URL,
-        model: cfg.model || DEFAULT_AI_MODEL,
-        apiKey: cfg.apiKey || '',
-      };
-    } catch (e) {
-      return { baseUrl: DEFAULT_AI_URL, model: DEFAULT_AI_MODEL, apiKey: '' };
-    }
-  }
-  function saveAiCfg(cfg) {
-    localStorage.setItem(CHAT_KEY, JSON.stringify(cfg));
-  }
-
-  function buildAppContext() {
-    const t = L.todayNum();
-    const sal = L.salary(state, t);
-    const adv = L.advances(state, t);
-    const tr = L.transport(state, t);
-    const tp = L.tips(state, t);
-    const th = L.thirteenth(state, t);
-    const month = L.monthTotals(state, t);
-    const recentPayments = state.payments
-      .slice()
-      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
-      .slice(0, 25);
-
-    return {
-      today: L.fmt(t),
-      currency: 'BRL',
-      settings: state.settings,
-      computed: {
-        salary: {
-          rate: sal.rate,
-          through: L.fmt(sal.through),
-          unpaidDays: sal.unpaidDays,
-          dueGross: sal.due,
-          advanceDaysEq: sal.advanceDaysEq,
-          netUnpaidDays: sal.netUnpaidDays,
-          netDue: sal.netDue,
-          aheadDays: sal.aheadDays,
-        },
-        advances: {
-          currentMonth: adv.currentMonth,
-          monthCount: adv.monthCount,
-          total: adv.total,
-        },
-        transport: {
-          rate: tr.rate,
-          paidDays: tr.paidDays,
-          worked: tr.worked,
-          balance: tr.balance,
-          owedDays: tr.owedDays,
-          owed: tr.owed,
-          creditDays: tr.creditDays,
-          coveredUntil: tr.coveredUntil ? L.fmt(tr.coveredUntil) : null,
-          uncertain: tr.uncertain,
-        },
-        tips: { avgWeekly8w: tp.avg, total: tp.total, weekly: tp.weekly },
-        thirteenth: th,
-        currentMonthTotals: month,
-      },
-      recentPayments,
-      overridesCount: Object.keys(state.overrides || {}).length,
-    };
-  }
 
   // ---------- Démarrage ----------
   render();
