@@ -681,6 +681,78 @@
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && $('#sheet').hidden) render();
   });
+  const CHAT_KEY = 'llmapi_e5104d803d44c9ba723c568e0bb3bf21bc3d3dec0139fd8a185d7c1a2c55b2cb';
+  const DEFAULT_AI_URL = 'https://api.llmapi.ai/v1';
+  const DEFAULT_AI_MODEL = 'gpt-4o-mini'; // ajuste selon le modèle dispo sur llmapi.ai
+
+  function loadAiCfg() {
+    try {
+      const cfg = JSON.parse(localStorage.getItem(CHAT_KEY) || '{}');
+      return {
+        baseUrl: cfg.baseUrl || DEFAULT_AI_URL,
+        model: cfg.model || DEFAULT_AI_MODEL,
+        apiKey: cfg.apiKey || '',
+      };
+    } catch (e) {
+      return { baseUrl: DEFAULT_AI_URL, model: DEFAULT_AI_MODEL, apiKey: '' };
+    }
+  }
+  function saveAiCfg(cfg) {
+    localStorage.setItem(CHAT_KEY, JSON.stringify(cfg));
+  }
+
+  function buildAppContext() {
+    const t = L.todayNum();
+    const sal = L.salary(state, t);
+    const adv = L.advances(state, t);
+    const tr = L.transport(state, t);
+    const tp = L.tips(state, t);
+    const th = L.thirteenth(state, t);
+    const month = L.monthTotals(state, t);
+    const recentPayments = state.payments
+      .slice()
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+      .slice(0, 25);
+
+    return {
+      today: L.fmt(t),
+      currency: 'BRL',
+      settings: state.settings,
+      computed: {
+        salary: {
+          rate: sal.rate,
+          through: L.fmt(sal.through),
+          unpaidDays: sal.unpaidDays,
+          dueGross: sal.due,
+          advanceDaysEq: sal.advanceDaysEq,
+          netUnpaidDays: sal.netUnpaidDays,
+          netDue: sal.netDue,
+          aheadDays: sal.aheadDays,
+        },
+        advances: {
+          currentMonth: adv.currentMonth,
+          monthCount: adv.monthCount,
+          total: adv.total,
+        },
+        transport: {
+          rate: tr.rate,
+          paidDays: tr.paidDays,
+          worked: tr.worked,
+          balance: tr.balance,
+          owedDays: tr.owedDays,
+          owed: tr.owed,
+          creditDays: tr.creditDays,
+          coveredUntil: tr.coveredUntil ? L.fmt(tr.coveredUntil) : null,
+          uncertain: tr.uncertain,
+        },
+        tips: { avgWeekly8w: tp.avg, total: tp.total, weekly: tp.weekly },
+        thirteenth: th,
+        currentMonthTotals: month,
+      },
+      recentPayments,
+      overridesCount: Object.keys(state.overrides || {}).length,
+    };
+  }
 
   // ---------- Démarrage ----------
   render();
