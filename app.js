@@ -2,7 +2,13 @@
   'use strict';
   const L = window.Logic;
   const KEY = 'revenus.v1';
-  const TYPES = { salary: 'Salaire', transport: 'Transport', tips: 'Pourboires', thirteenth: '13e mois' };
+  const TYPES = {
+    salary: 'Salaire',
+    advance: 'Avance',
+    transport: 'Transport',
+    tips: 'Pourboires',
+    thirteenth: '13e mois',
+  };
 
   // ---------- Formats ----------
   const brlFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -77,11 +83,12 @@
     set: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     salary: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 10h.01M18 14h.01"/>',
+    advance: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/>',
     transport: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 11h15M8 20.5v-3M16 20.5v-3M8 14.2h.01M16 14.2h.01"/>',
     tips: '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7"/><path d="M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
     thirteenth: '<path d="M12 3l2.6 5.3 5.9.8-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.8z"/>',
   };
-  const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+  const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.salary}</svg>`;
 
   const dMonthShort = new Intl.DateTimeFormat('fr-FR', { month: 'short', timeZone: 'UTC' });
   const dMonthName = new Intl.DateTimeFormat('fr-FR', { month: 'long', timeZone: 'UTC' });
@@ -116,7 +123,7 @@
     const cols = series
       .map((s, i) => {
         const label = dMonthShort.format(new Date(s.first * L.DAY)).replace('.', '');
-        const segs = ['tips', 'thirteenth', 'transport', 'salary'].map((k) => (s[k] > 0 ? `<i class="sg ${k}" style="height:${hh(s[k])}px"></i>` : '')).join('');
+        const segs = ['tips', 'thirteenth', 'transport', 'advance', 'salary'].map((k) => (s[k] > 0 ? `<i class="sg ${k}" style="height:${hh(s[k])}px"></i>` : '')).join('');
         return `<button class="col${i === sel ? ' on' : ''}" data-act="bar" data-i="${i}" type="button" aria-pressed="${i === sel}" aria-label="${esc(dMonthName.format(new Date(s.first * L.DAY)))} : ${esc(brl(s.total))}"><span class="stack">${segs || '<i class="sg none"></i>'}</span><span class="lb">${esc(label)}</span></button>`;
       })
       .join('');
@@ -124,23 +131,32 @@
     const name = dMonthName.format(new Date(s.first * L.DAY));
     const line = (k, label) => `<div class="lg"><i class="sw ${k}"></i><span>${label}</span><b>${brl(s[k])}</b></div>`;
     return `<div class="chart${intro ? ' intro' : ''}">${cols}</div>
-      <div class="chart-cap"><p class="cap-t"><span style="text-transform:capitalize">${esc(name)}</span><b>${brl(s.total)}</b></p>${line('salary', 'Salaire')}${line('transport', 'Transport')}${line('tips', 'Pourboires')}${line('thirteenth', '13e mois')}</div>`;
+      <div class="chart-cap"><p class="cap-t"><span style="text-transform:capitalize">${esc(name)}</span><b>${brl(s.total)}</b></p>${line('salary', 'Salaire')}${line('advance', 'Avances')}${line('transport', 'Transport')}${line('tips', 'Pourboires')}${line('thirteenth', '13e mois')}</div>`;
   }
 
   function homeView() {
     const t = L.todayNum();
     const sal = L.salary(state, t);
+    const adv = L.advances(state, t);
     const tr = L.transport(state, t);
     const tp = L.tips(state, t);
+    const th = L.thirteenth(state, t);
     const series = L.monthlySeries(state, t, 6);
     const sel = selBar < 0 || selBar > 5 ? 5 : selBar;
     const all = L.allTotals(state);
-    const due = L.round2(sal.due + tr.owed);
+
+    // Salaire net = salaire dû (jours) − avances en cours
+    const salNetDue = L.round2(Math.max(0, sal.due - adv.open));
+    const advExcess = L.round2(Math.max(0, adv.open - sal.due));
+    const due = L.round2(salNetDue + tr.owed);
 
     // Salaire
     let salMeta = `Payé jusqu'au ${fs(sal.through)}, à ${brl(sal.rate)} par jour`;
     if (sal.aheadDays > 0) salMeta = `Payé d'avance de ${pl(sal.aheadDays, 'jour', 'jours')}, jusqu'au ${fs(sal.through)}`;
     const salLast = sal.last ? `Dernier paiement ${ago(sal.sinceLast)} : ${brl(sal.last.amount)}` : "Aucun salaire enregistré pour l'instant";
+    const salAdvNote = adv.open > 0
+      ? `<p class="meta warn">Avances en cours à déduire : − ${brl(adv.open)} (brut : ${brl(sal.due)})</p>${advExcess > 0 ? `<p class="meta">Tu as ${brl(advExcess)} d'avance par rapport aux jours accumulés.</p>` : ''}`
+      : '';
 
     // Transport
     let trFig, trNote, trDots = '', trMeta = '', warn = '';
@@ -163,19 +179,42 @@
     let tpLast = "Aucun pourboire enregistré pour l'instant";
     if (tp.last) tpLast = `Dernier partage ${ago(tp.sinceLast)} : ${brl(tp.last.amount)}`;
 
+    // 13e mois
+    const thPct = th.monthShare > 0 ? Math.min(100, Math.round((th.receivedThisMonth / th.monthShare) * 100)) : 0;
+    const thStartLabel = dMonth.format(new Date(L.parse(th.startYm + '-01') * L.DAY));
+    const thLast = th.last ? `Dernier versement ${ago(th.sinceLast)} : ${brl(th.last.amount)}` : "Aucun 13e mois enregistré pour l'instant";
+    const thBody = th.active
+      ? `<p class="s-fig">${brl(th.remainingThisMonth)}</p>
+         <div class="pbar" aria-label="Progression du 13e mois ce mois-ci"><i style="width:${thPct}%"></i></div>
+         <div class="stats-grid">
+           <div class="stat"><span>Part ce mois-ci</span><b>${brl(th.monthShare)}</b></div>
+           <div class="stat"><span>Reçu ce mois-ci</span><b>${brl(th.receivedThisMonth)}</b></div>
+           <div class="stat"><span>Acquis (${pl(th.monthsCount, 'mois', 'mois')})</span><b>${brl(th.accruedTotal)}</b></div>
+           <div class="stat"><span>Reste cumulé</span><b>${brl(th.remainingTotal)}</b></div>
+         </div>
+         <p class="meta">Compté depuis ${esc(thStartLabel)} · Total reçu : ${brl(th.receivedSinceStart)}</p>
+         <p class="meta">${esc(thLast)}</p>`
+      : `<p class="s-fig">—</p><p class="meta">Le calcul du 13e mois commence en ${esc(thStartLabel)}.</p>`;
+
     // En-tête
     const dl = fl(t);
-    const salShare = due > 0 ? sal.due : 0;
+    const salShare = due > 0 ? salNetDue : 0;
     const trShare = due > 0 ? tr.owed : 0;
     const split = due > 0 ? `<div class="splitbar" aria-hidden="true"><i class="s" style="flex:${salShare || 0.0001}"></i><i class="t" style="flex:${trShare || 0.0001}"></i></div>` : '';
-    const heroLine = due > 0 ? `<div class="split"><span><i class="sw salary"></i>Salaire <b>${brl(sal.due)}</b></span><span><i class="sw transport"></i>Transport <b>${brl(tr.owed)}</b></span></div>` : `<p class="split ok">Tout est payé jusqu'à aujourd'hui.</p>`;
+    const heroLine = due > 0
+      ? `<div class="split"><span><i class="sw salary"></i>Salaire net <b>${brl(salNetDue)}</b></span><span><i class="sw transport"></i>Transport <b>${brl(tr.owed)}</b></span></div>${adv.open > 0 ? `<p class="split ok">Brut jours ${brl(sal.due)} − Avances ${brl(adv.open)}</p>` : ''}`
+      : `<p class="split ok">${adv.open > 0 ? `Tout est couvert (avances en cours : ${brl(adv.open)}).` : "Tout est payé jusqu'à aujourd'hui."}</p>`;
 
     // Derniers paiements
     const recent = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1)).slice(0, 3);
     const rows = recent.length
       ? recent
           .map((p) => {
-            const sub = p.type === 'tips' ? 'Part de la semaine' : p.type === 'thirteenth' ? 'Prime annuelle' : pl(p.days, p.type === 'salary' ? 'jour payé' : 'jour de transport', p.type === 'salary' ? 'jours payés' : 'jours de transport');
+            let sub;
+            if (p.type === 'tips') sub = 'Part de la semaine';
+            else if (p.type === 'thirteenth') sub = 'Prime annuelle';
+            else if (p.type === 'advance') sub = p.settled ? 'Avance soldée' : 'Avance à déduire';
+            else sub = pl(p.days, p.type === 'salary' ? 'jour payé' : 'jour de transport', p.type === 'salary' ? 'jours payés' : 'jours de transport');
             return `<button class="row ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span class="rt"><b>${TYPES[p.type] || p.type}</b><small>${esc(fs(L.parse(p.date)))}, ${sub}</small></span><span class="amt">${brl(p.amount)}</span></button>`;
           })
           .join('')
@@ -184,7 +223,7 @@
     return `
       <header class="hero">
         <p class="dateline">${esc(dl.charAt(0).toUpperCase() + dl.slice(1))}</p>
-        <p class="lead">Le patron te doit</p>
+        <p class="lead">Le patron te doit (net)</p>
         <p class="big">${brl(due)}</p>
         ${split}${heroLine}
       </header>
@@ -195,16 +234,28 @@
       </section>
       <section class="stream salary">
         <div class="s-head"><span class="ico">${icon('salary')}</span><h2>Salaire</h2><span class="s-note">${pl(sal.unpaidDays, 'jour impayé', 'jours impayés')}</span></div>
-        <p class="s-fig">${brl(sal.due)}</p>
+        <p class="s-fig">${brl(salNetDue)}</p>
         ${dots(sal.unpaidDays, 'owed')}
+        ${salAdvNote}
         <p class="meta">${esc(salMeta)}</p><p class="meta">${esc(salLast)}</p>
       </section>
+      ${adv.open > 0 || adv.last ? `
+      <section class="stream advance">
+        <div class="s-head"><span class="ico">${icon('advance')}</span><h2>Avances</h2><span class="s-note">${pl(adv.openCount, 'en cours', 'en cours')}</span></div>
+        <p class="s-fig">${brl(adv.open)}</p>
+        <p class="meta">Déduite du salaire net sans fausser tes jours travaillés.</p>
+        <p class="meta">${adv.last ? `Dernière avance ${ago(adv.sinceLast)} : ${brl(adv.last.amount)}` : ''}${adv.settled > 0 ? ` · Déjà soldées : ${brl(adv.settled)}` : ''}</p>
+      </section>` : ''}
       <section class="stream transport">
         <div class="s-head"><span class="ico">${icon('transport')}</span><h2>Transport</h2><span class="s-note">${esc(trNote)}</span></div>
         <p class="s-fig">${esc(trFig)}</p>
         ${trDots}
         <p class="meta">${brl(tr.rate)} par jour travaillé, ${pl(tr.worked, 'jour travaillé', 'jours travaillés')} depuis le ${fs(L.parse(state.settings.trackStart))}</p>
         ${trMeta ? `<p class="meta">${esc(trMeta)}</p>` : ''}${warn}<p class="meta">${esc(trLast)}</p>
+      </section>
+      <section class="stream thirteenth">
+        <div class="s-head"><span class="ico">${icon('thirteenth')}</span><h2>13e mois</h2><span class="s-note">${th.active ? 'reste ce mois-ci' : 'pas encore actif'}</span></div>
+        ${thBody}
       </section>
       <section class="stream tips">
         <div class="s-head"><span class="ico">${icon('tips')}</span><h2>Pourboires</h2><span class="s-note">moyenne par semaine</span></div>
@@ -227,7 +278,7 @@
   function histView() {
     let list = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
     if (histFilter !== 'all') list = list.filter((p) => p.type === histFilter);
-    const chips = [['all', 'Tout'], ['salary', 'Salaire'], ['transport', 'Transport'], ['tips', 'Pourboires'], ['thirteenth', '13e mois']]
+    const chips = [['all', 'Tout'], ['salary', 'Salaire'], ['advance', 'Avances'], ['transport', 'Transport'], ['tips', 'Pourboires'], ['thirteenth', '13e mois']]
       .map(([k, label]) => `<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${histFilter === k}" type="button">${label}</button>`)
       .join('');
     let body = '';
@@ -244,6 +295,7 @@
         let t2 = '';
         if (p.type === 'salary') t2 = pl(p.days, 'jour payé', 'jours payés');
         else if (p.type === 'transport') t2 = pl(p.days, 'jour de transport', 'jours de transport');
+        else if (p.type === 'advance') t2 = p.settled ? 'Avance soldée (déjà déduite)' : 'Avance en cours (à déduire)';
         else if (p.type === 'thirteenth') t2 = 'Prime 13e mois';
         else t2 = 'Part de la semaine';
         if (p.note) t2 += ', ' + esc(p.note);
@@ -305,6 +357,9 @@
         ${setField('Diviseur (jours du mois)', 'divisor', 'number', 'Le patron divise le salaire mensuel par ce nombre.')}
         <div class="field"><label for="s-rateOverride">Salaire par jour (R$)</label><input id="s-rateOverride" data-set="rateOverride" type="number" step="any" inputmode="decimal" value="${s.rateOverride == null ? '' : esc(s.rateOverride)}" placeholder="${computed}"><p class="hint">Laisse vide pour utiliser ${brl(computed)} (mensuel ÷ ${s.divisor}). Remplis-le si le patron utilise un autre montant.</p></div>
       </section>
+      <section class="group"><h2>13e mois</h2>
+        ${setField('Début du calcul du 13e mois', 'thirteenthStart', 'date', `Par défaut : 1er décembre 2026. Chaque mois vaut ${brl(L.round2(s.monthly / 12))} (mensuel ÷ 12).`)}
+      </section>
       <section class="group"><h2>Transport</h2>
         ${setField('Transport par jour travaillé (R$)', 'transport', 'number')}
         ${setField('Jours de transport déjà avancés au premier jour', 'transportCredit', 'number', 'À laisser à 0 si tu saisis tous tes paiements passés.')}
@@ -347,7 +402,7 @@
   const rateFor = (type) => (type === 'salary' ? L.rate(state.settings) : type === 'transport' ? state.settings.transport : 0);
 
   function paymentSheet(p) {
-    const cur = p || { type: 'salary', date: L.fmt(L.todayNum()), days: '', amount: '', note: '' };
+    const cur = p || { type: 'salary', date: L.fmt(L.todayNum()), days: '', amount: '', note: '', settled: false };
     sheetState = { id: p ? p.id : null, type: cur.type, touched: !!p };
     const seg = Object.keys(TYPES).map((k) => `<button type="button" data-act="ptype" data-v="${k}" aria-pressed="${k === cur.type}">${TYPES[k]}</button>`).join('');
     openSheet(`<form id="payForm" novalidate>
@@ -356,6 +411,10 @@
       <div class="seg">${seg}</div>
       <div class="field"><label for="pDate">Date de réception</label><input id="pDate" type="date" value="${esc(cur.date)}" required></div>
       <div class="field" id="fDays"><label for="pDays">Nombre de jours payés</label><input id="pDays" type="number" inputmode="numeric" min="1" step="1" value="${cur.days === '' || cur.days == null ? '' : esc(cur.days)}"><p class="hint" id="pHint"></p></div>
+      <div class="field" id="fSettled">
+        <label class="check"><input id="pSettled" type="checkbox" ${cur.settled ? 'checked' : ''}><span>Avance déjà déduite sur une paie</span></label>
+        <p class="hint">Coche cette case quand le patron retient cette avance sur le solde de fin de mois, pour ne pas la soustraire deux fois.</p>
+      </div>
       <div class="field"><label for="pAmount">Montant reçu (R$)</label><input id="pAmount" type="number" inputmode="decimal" step="any" min="0" value="${cur.amount === '' ? '' : esc(cur.amount)}" required></div>
       <div class="field"><label for="pNote">Note (facultatif)</label><input id="pNote" type="text" maxlength="80" value="${esc(cur.note || '')}"></div>
       <p class="error" id="pErr" hidden></p>
@@ -371,6 +430,7 @@
     document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === type)));
     const needsDays = type === 'salary' || type === 'transport';
     $('#fDays').hidden = !needsDays;
+    $('#fSettled').hidden = type !== 'advance';
     $('#pHint').textContent = needsDays ? brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.' : '';
     $('#pDays').labels[0].textContent = type === 'salary' ? 'Nombre de jours de salaire payés' : 'Nombre de jours de transport payés';
   }
@@ -391,6 +451,7 @@
     if (!(amount > 0)) return showErr('Indique le montant reçu.');
     const p = { id: sheetState.id || uid(), type, date, amount: L.round2(amount), note };
     if (needsDays) p.days = days;
+    if (type === 'advance') p.settled = !!$('#pSettled').checked;
     const i = state.payments.findIndex((x) => x.id === p.id);
     if (i >= 0) state.payments[i] = p;
     else state.payments.push(p);
