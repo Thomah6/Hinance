@@ -19,6 +19,7 @@
   const fs = (n) => dShort.format(new Date(n * L.DAY));
   const fl = (n) => dLong.format(new Date(n * L.DAY));
   const pl = (n, one, many) => n + ' ' + (n > 1 ? many : one);
+  const fmtDays = (n, one, many) => (Number.isInteger(n) ? pl(n, one, many) : `~${String(n).replace('.', ',')} ${many}`);
   const ago = (n) => (n === 0 ? "aujourd'hui" : n === 1 ? 'hier' : n > 1 ? 'il y a ' + n + ' jours' : 'dans ' + -n + ' jours');
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -98,10 +99,11 @@
 
   function dots(n, cls, max) {
     const cap = max || 15;
-    if (!(n > 0)) return '';
+    const count = Math.ceil(n || 0);
+    if (!(count > 0)) return '';
     let h = '';
-    for (let i = 0; i < Math.min(n, cap); i++) h += `<i class="${cls}"></i>`;
-    if (n > cap) h += `<b class="more">+${n - cap}</b>`;
+    for (let i = 0; i < Math.min(count, cap); i++) h += `<i class="${cls}"></i>`;
+    if (count > cap) h += `<b class="more">+${count - cap}</b>`;
     return `<div class="dots" aria-hidden="true">${h}</div>`;
   }
 
@@ -145,17 +147,20 @@
     const sel = selBar < 0 || selBar > 5 ? 5 : selBar;
     const all = L.allTotals(state);
 
-    // Salaire net = salaire dû (jours) − avances de ce mois
-    const salNetDue = L.round2(Math.max(0, sal.due - adv.currentMonth));
+    const hasAdv = adv.currentMonth > 0;
+    const salNetDue = sal.netDue;
     const advExcess = L.round2(Math.max(0, adv.currentMonth - sal.due));
     const due = L.round2(salNetDue + tr.owed);
 
     // Salaire
+    const salNote = hasAdv
+      ? `${fmtDays(sal.netUnpaidDays, 'jour impayé', 'jours impayés')} (quasi)`
+      : pl(sal.unpaidDays, 'jour impayé', 'jours impayés');
     let salMeta = `Payé jusqu'au ${fs(sal.through)}, à ${brl(sal.rate)} par jour`;
     if (sal.aheadDays > 0) salMeta = `Payé d'avance de ${pl(sal.aheadDays, 'jour', 'jours')}, jusqu'au ${fs(sal.through)}`;
     const salLast = sal.last ? `Dernier paiement ${ago(sal.sinceLast)} : ${brl(sal.last.amount)}` : "Aucun salaire enregistré pour l'instant";
-    const salAdvNote = adv.currentMonth > 0
-      ? `<p class="meta warn">Avances ce mois-ci : − ${brl(adv.currentMonth)} (brut : ${brl(sal.due)})</p>${advExcess > 0 ? `<p class="meta">Avance supérieure aux jours accumulés de ${brl(advExcess)}.</p>` : ''}`
+    const salAdvNote = hasAdv
+      ? `<p class="meta warn">Avances ce mois-ci : − ${brl(adv.currentMonth)} (~${String(sal.advanceDaysEq).replace('.', ',')} j) · Brut : ${pl(sal.unpaidDays, 'jour', 'jours')} (${brl(sal.due)})</p>${advExcess > 0 ? `<p class="meta">Avance supérieure aux jours accumulés de ${brl(advExcess)}.</p>` : ''}`
       : '';
 
     // Transport
@@ -202,8 +207,8 @@
     const trShare = due > 0 ? tr.owed : 0;
     const split = due > 0 ? `<div class="splitbar" aria-hidden="true"><i class="s" style="flex:${salShare || 0.0001}"></i><i class="t" style="flex:${trShare || 0.0001}"></i></div>` : '';
     const heroLine = due > 0
-      ? `<div class="split"><span><i class="sw salary"></i>Salaire net <b>${brl(salNetDue)}</b></span><span><i class="sw transport"></i>Transport <b>${brl(tr.owed)}</b></span></div>${adv.currentMonth > 0 ? `<p class="split ok">Brut jours ${brl(sal.due)} − Avances ce mois ${brl(adv.currentMonth)}</p>` : ''}`
-      : `<p class="split ok">${adv.currentMonth > 0 ? `Tout est couvert (avances ce mois : ${brl(adv.currentMonth)}).` : "Tout est payé jusqu'à aujourd'hui."}</p>`;
+      ? `<div class="split"><span><i class="sw salary"></i>Salaire net <b>${brl(salNetDue)}</b></span><span><i class="sw transport"></i>Transport <b>${brl(tr.owed)}</b></span></div>${hasAdv ? `<p class="split ok">Brut jours ${brl(sal.due)} − Avances ce mois ${brl(adv.currentMonth)}</p>` : ''}`
+      : `<p class="split ok">${hasAdv ? `Tout est couvert (avances ce mois : ${brl(adv.currentMonth)}).` : "Tout est payé jusqu'à aujourd'hui."}</p>`;
 
     // Derniers paiements
     const recent = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1)).slice(0, 3);
@@ -233,9 +238,9 @@
         <div class="strip">${weekStrip(t)}</div>
       </section>
       <section class="stream salary">
-        <div class="s-head"><span class="ico">${icon('salary')}</span><h2>Salaire</h2><span class="s-note">${pl(sal.unpaidDays, 'jour impayé', 'jours impayés')}</span></div>
+        <div class="s-head"><span class="ico">${icon('salary')}</span><h2>Salaire</h2><span class="s-note">${esc(salNote)}</span></div>
         <p class="s-fig">${brl(salNetDue)}</p>
-        ${dots(sal.unpaidDays, 'owed')}
+        ${dots(sal.netUnpaidDays, 'owed')}
         ${salAdvNote}
         <p class="meta">${esc(salMeta)}</p><p class="meta">${esc(salLast)}</p>
       </section>
@@ -243,7 +248,7 @@
       <section class="stream advance">
         <div class="s-head"><span class="ico">${icon('advance')}</span><h2>Avances</h2><span class="s-note">ce mois-ci</span></div>
         <p class="s-fig">${brl(adv.currentMonth)}</p>
-        <p class="meta">Déduite du salaire net du mois sans fausser tes jours travaillés.</p>
+        <p class="meta">Équivalent ~${String(sal.advanceDaysEq).replace('.', ',')} jours déduits du salaire net.</p>
         <p class="meta">${adv.last ? `Dernière avance ${ago(adv.sinceLast)} : ${brl(adv.last.amount)}` : ''}${adv.total > 0 ? ` · Total cumulé : ${brl(adv.total)}` : ''}</p>
       </section>` : ''}
       <section class="stream transport">
