@@ -1,4 +1,4 @@
-/* Logique pure de l'app (sans DOM) : dates, planning de travail, salaire, transport, pourboires, 13e mois. */
+/* Logique pure de l'app (sans DOM) : dates, planning de travail, salaire, transport, pourboires, 13e mois, avances. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.Logic = factory();
@@ -35,6 +35,7 @@
         salaryBase: fmt(today), // dernier jour couvert par le dernier salaire reçu
         trackStart: fmt(today), // début du suivi du transport
         transportCredit: 0, // jours de transport déjà avancés au début du suivi
+        thirteenthStart: '2026-12-01', // début du calcul du 13e mois (décembre 2026 par défaut)
         setupDone: false,
       },
       payments: [],
@@ -87,6 +88,23 @@
       unpaidDays: unpaid,
       due: round2(unpaid * r),
       aheadDays: Math.max(0, through - today),
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+    };
+  }
+
+  // Avances (adiantamento) : ne touchent pas aux jours travaillés.
+  function advances(st, today) {
+    const list = ofType(st, 'advance');
+    const openList = list.filter((p) => !p.settled);
+    const open = sumAmount(openList);
+    const settled = sumAmount(list.filter((p) => !!p.settled));
+    const last = lastOf(st, 'advance');
+    return {
+      open,
+      openCount: openList.length,
+      settled,
+      total: round2(open + settled),
       last,
       sinceLast: last ? today - parse(last.date) : null,
     };
@@ -152,13 +170,52 @@
     };
   }
 
+  // Calcul du 13e mois à partir de settings.thirteenthStart (par défaut : 2026-12-01)
+  function thirteenth(st, today) {
+    const s = st.settings;
+    const startStr = s.thirteenthStart || '2026-12-01';
+    const startYm = startStr.slice(0, 7);
+    const todayYm = fmt(today).slice(0, 7);
+
+    const [sy, sm] = startYm.split('-').map(Number);
+    const [ty, tm] = todayYm.split('-').map(Number);
+    const monthShare = round2((+s.monthly || 0) / 12);
+
+    const monthsCount = (ty - sy) * 12 + (tm - sm) + 1;
+    const active = monthsCount > 0;
+    const accruedTotal = active ? round2(monthsCount * monthShare) : 0;
+
+    const list = ofType(st, 'thirteenth');
+    const receivedThisMonth = sumAmount(list.filter((p) => p.date.slice(0, 7) === todayYm));
+    const receivedSinceStart = sumAmount(list.filter((p) => p.date.slice(0, 7) >= startYm));
+
+    const remainingThisMonth = active ? round2(Math.max(0, monthShare - receivedThisMonth)) : 0;
+    const remainingTotal = active ? round2(Math.max(0, accruedTotal - receivedSinceStart)) : 0;
+    const last = lastOf(st, 'thirteenth');
+
+    return {
+      startStr,
+      startYm,
+      active,
+      monthShare,
+      monthsCount: active ? monthsCount : 0,
+      accruedTotal,
+      receivedThisMonth,
+      remainingThisMonth,
+      receivedSinceStart,
+      remainingTotal,
+      last,
+      sinceLast: last ? today - parse(last.date) : null,
+    };
+  }
+
   function monthTotals(st, today) {
     const ym = fmt(today).slice(0, 7);
-    const by = { salary: 0, transport: 0, tips: 0, thirteenth: 0 };
+    const by = { salary: 0, advance: 0, transport: 0, tips: 0, thirteenth: 0 };
     st.payments.forEach((p) => {
       if (p.date.slice(0, 7) === ym) by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
     });
-    return { ...by, total: round2(by.salary + by.transport + by.tips + by.thirteenth) };
+    return { ...by, total: round2(by.salary + by.advance + by.transport + by.tips + by.thirteenth) };
   }
 
   // Totaux reçus par mois sur les n derniers mois (le dernier = mois en cours).
@@ -170,23 +227,23 @@
     for (let i = n - 1; i >= 0; i--) {
       const first = new Date(Date.UTC(y, m - i, 1));
       const ym = first.getUTCFullYear() + '-' + String(first.getUTCMonth() + 1).padStart(2, '0');
-      const by = { ym, first: first.getTime() / DAY, salary: 0, transport: 0, tips: 0, thirteenth: 0 };
+      const by = { ym, first: first.getTime() / DAY, salary: 0, advance: 0, transport: 0, tips: 0, thirteenth: 0 };
       st.payments.forEach((p) => {
         if (p.date.slice(0, 7) === ym) by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
       });
-      by.total = round2(by.salary + by.transport + by.tips + by.thirteenth);
+      by.total = round2(by.salary + by.advance + by.transport + by.tips + by.thirteenth);
       out.push(by);
     }
     return out;
   }
 
   function allTotals(st) {
-    const by = { salary: 0, transport: 0, tips: 0, thirteenth: 0 };
+    const by = { salary: 0, advance: 0, transport: 0, tips: 0, thirteenth: 0 };
     st.payments.forEach((p) => {
       by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
     });
-    return { ...by, total: round2(by.salary + by.transport + by.tips + by.thirteenth) };
+    return { ...by, total: round2(by.salary + by.advance + by.transport + by.tips + by.thirteenth) };
   }
 
-  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, transport, tips, monthTotals, monthlySeries, allTotals };
+  return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, advances, transport, tips, thirteenth, monthTotals, monthlySeries, allTotals };
 });
