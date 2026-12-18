@@ -2,7 +2,7 @@
   'use strict';
   const L = window.Logic;
   const KEY = 'revenus.v1';
-  const TYPES = { salary: 'Salaire', transport: 'Transport', tips: 'Pourboires' };
+  const TYPES = { salary: 'Salaire', transport: 'Transport', tips: 'Pourboires', thirteenth: '13e mois' };
 
   // ---------- Formats ----------
   const brlFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -79,6 +79,7 @@
     salary: '<rect x="2.5" y="6.5" width="19" height="11" rx="2.5"/><circle cx="12" cy="12" r="2.6"/><path d="M6 10h.01M18 14h.01"/>',
     transport: '<rect x="4.5" y="3.5" width="15" height="14" rx="3"/><path d="M4.5 11h15M8 20.5v-3M16 20.5v-3M8 14.2h.01M16 14.2h.01"/>',
     tips: '<ellipse cx="12" cy="7" rx="7" ry="3"/><path d="M5 7v5c0 1.7 3.1 3 7 3s7-1.3 7-3V7"/><path d="M5 12v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5"/>',
+    thirteenth: '<path d="M12 3l2.6 5.3 5.9.8-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.8z"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
@@ -115,7 +116,7 @@
     const cols = series
       .map((s, i) => {
         const label = dMonthShort.format(new Date(s.first * L.DAY)).replace('.', '');
-        const segs = ['tips', 'transport', 'salary'].map((k) => (s[k] > 0 ? `<i class="sg ${k}" style="height:${hh(s[k])}px"></i>` : '')).join('');
+        const segs = ['tips', 'thirteenth', 'transport', 'salary'].map((k) => (s[k] > 0 ? `<i class="sg ${k}" style="height:${hh(s[k])}px"></i>` : '')).join('');
         return `<button class="col${i === sel ? ' on' : ''}" data-act="bar" data-i="${i}" type="button" aria-pressed="${i === sel}" aria-label="${esc(dMonthName.format(new Date(s.first * L.DAY)))} : ${esc(brl(s.total))}"><span class="stack">${segs || '<i class="sg none"></i>'}</span><span class="lb">${esc(label)}</span></button>`;
       })
       .join('');
@@ -123,7 +124,7 @@
     const name = dMonthName.format(new Date(s.first * L.DAY));
     const line = (k, label) => `<div class="lg"><i class="sw ${k}"></i><span>${label}</span><b>${brl(s[k])}</b></div>`;
     return `<div class="chart${intro ? ' intro' : ''}">${cols}</div>
-      <div class="chart-cap"><p class="cap-t"><span style="text-transform:capitalize">${esc(name)}</span><b>${brl(s.total)}</b></p>${line('salary', 'Salaire')}${line('transport', 'Transport')}${line('tips', 'Pourboires')}</div>`;
+      <div class="chart-cap"><p class="cap-t"><span style="text-transform:capitalize">${esc(name)}</span><b>${brl(s.total)}</b></p>${line('salary', 'Salaire')}${line('transport', 'Transport')}${line('tips', 'Pourboires')}${line('thirteenth', '13e mois')}</div>`;
   }
 
   function homeView() {
@@ -174,8 +175,8 @@
     const rows = recent.length
       ? recent
           .map((p) => {
-            const sub = p.type === 'tips' ? 'Part de la semaine' : pl(p.days, p.type === 'salary' ? 'jour payé' : 'jour de transport', p.type === 'salary' ? 'jours payés' : 'jours de transport');
-            return `<button class="row ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span class="rt"><b>${TYPES[p.type]}</b><small>${esc(fs(L.parse(p.date)))}, ${sub}</small></span><span class="amt">${brl(p.amount)}</span></button>`;
+            const sub = p.type === 'tips' ? 'Part de la semaine' : p.type === 'thirteenth' ? 'Prime annuelle' : pl(p.days, p.type === 'salary' ? 'jour payé' : 'jour de transport', p.type === 'salary' ? 'jours payés' : 'jours de transport');
+            return `<button class="row ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span class="rt"><b>${TYPES[p.type] || p.type}</b><small>${esc(fs(L.parse(p.date)))}, ${sub}</small></span><span class="amt">${brl(p.amount)}</span></button>`;
           })
           .join('')
       : `<div class="empty"><p><b>Aucun paiement pour l'instant</b></p><p>Appuie sur « + » pour enregistrer ton premier paiement.</p></div>`;
@@ -226,7 +227,7 @@
   function histView() {
     let list = state.payments.slice().sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.id < b.id ? 1 : -1));
     if (histFilter !== 'all') list = list.filter((p) => p.type === histFilter);
-    const chips = [['all', 'Tout'], ['salary', 'Salaire'], ['transport', 'Transport'], ['tips', 'Pourboires']]
+    const chips = [['all', 'Tout'], ['salary', 'Salaire'], ['transport', 'Transport'], ['tips', 'Pourboires'], ['thirteenth', '13e mois']]
       .map(([k, label]) => `<button class="chip" data-act="filter" data-v="${k}" aria-pressed="${histFilter === k}" type="button">${label}</button>`)
       .join('');
     let body = '';
@@ -243,9 +244,10 @@
         let t2 = '';
         if (p.type === 'salary') t2 = pl(p.days, 'jour payé', 'jours payés');
         else if (p.type === 'transport') t2 = pl(p.days, 'jour de transport', 'jours de transport');
+        else if (p.type === 'thirteenth') t2 = 'Prime 13e mois';
         else t2 = 'Part de la semaine';
         if (p.note) t2 += ', ' + esc(p.note);
-        body += `<button class="item ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span><span class="t1">${TYPES[p.type]}, ${esc(fs(L.parse(p.date)))}</span><br><span class="t2">${t2}</span></span><span class="amt">${brl(p.amount)}</span></button>`;
+        body += `<button class="item ${p.type}" data-act="edit" data-id="${esc(p.id)}" type="button"><span class="ico">${icon(p.type)}</span><span><span class="t1">${TYPES[p.type] || p.type}, ${esc(fs(L.parse(p.date)))}</span><br><span class="t2">${t2}</span></span><span class="amt">${brl(p.amount)}</span></button>`;
       });
     }
     return `<div class="page"><h1>Historique</h1><p class="lede">Touche un paiement pour le modifier ou le supprimer.</p><div class="chips">${chips}</div>${body}</div>`;
@@ -367,9 +369,9 @@
   function syncPaymentType() {
     const type = sheetState.type;
     document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === type)));
-    const needsDays = type !== 'tips';
+    const needsDays = type === 'salary' || type === 'transport';
     $('#fDays').hidden = !needsDays;
-    $('#pHint').textContent = needsDays ? (type === 'salary' ? brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.' : brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.') : '';
+    $('#pHint').textContent = needsDays ? brl(rateFor(type)) + ' par jour. Le montant se calcule tout seul, tu peux le corriger.' : '';
     $('#pDays').labels[0].textContent = type === 'salary' ? 'Nombre de jours de salaire payés' : 'Nombre de jours de transport payés';
   }
   function showErr(msg) {
@@ -383,11 +385,12 @@
     const amount = parseFloat($('#pAmount').value);
     const days = parseInt($('#pDays').value, 10);
     const note = $('#pNote').value.trim();
+    const needsDays = type === 'salary' || type === 'transport';
     if (!date) return showErr('Indique la date de réception.');
-    if (type !== 'tips' && !(days >= 1)) return showErr('Indique le nombre de jours payés (1 ou plus).');
+    if (needsDays && !(days >= 1)) return showErr('Indique le nombre de jours payés (1 ou plus).');
     if (!(amount > 0)) return showErr('Indique le montant reçu.');
     const p = { id: sheetState.id || uid(), type, date, amount: L.round2(amount), note };
-    if (type !== 'tips') p.days = days;
+    if (needsDays) p.days = days;
     const i = state.payments.findIndex((x) => x.id === p.id);
     if (i >= 0) state.payments[i] = p;
     else state.payments.push(p);
@@ -475,7 +478,8 @@
         syncPaymentType();
         if (!sheetState.touched) {
           const d = parseInt($('#pDays').value, 10);
-          $('#pAmount').value = d >= 1 && sheetState.type !== 'tips' ? L.round2(d * rateFor(sheetState.type)) : '';
+          const needsDays = sheetState.type === 'salary' || sheetState.type === 'transport';
+          $('#pAmount').value = d >= 1 && needsDays ? L.round2(d * rateFor(sheetState.type)) : '';
         }
         break;
       case 'delPay':
