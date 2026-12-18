@@ -12,6 +12,7 @@
   --amber-bg: #2b2210;
   --green: #4fd3a3;
   --green-bg: #0f2a22;
+  --purple: #b58cff;
   --danger: #ff7a70;
   --radius: 16px;
   --font: "Avenir Next", "Segoe UI", Roboto, "Helvetica Neue", system-ui, sans-serif;
@@ -173,7 +174,7 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .sheet { animation: none; } }
 .sheet h2 { font-size: 20px; font-weight: 750; margin-bottom: 4px; }
 .sheet .lede { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 14px 0 4px; }
+.seg { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin: 14px 0 4px; }
 .seg button { border: 1.5px solid var(--line); background: #0b141c; border-radius: 10px; padding: 10px 4px; font-weight: 650; font-size: 14.5px; color: var(--muted); }
 .seg button[aria-pressed="true"] { color: #07101c; border-color: transparent; }
 .seg button[data-v="salary"][aria-pressed="true"] { background: var(--amber); }
@@ -276,3 +277,11 @@ h1, h2, h3, p { margin: 0; }
 .row .rt b { font-weight: 650; }
 .row .rt small { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row .amt { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* ---------- 13e mois ---------- */
+.item.thirteenth { --bar: var(--purple); }
+.day .pay i.thirteenth { --c: var(--purple); }
+.seg button[data-v="thirteenth"][aria-pressed="true"] { background: var(--purple); }
+.thirteenth { --ic: var(--purple); --ic-bg: rgba(181, 140, 255, .15); }
+.sw.thirteenth { --c: var(--purple); }
+.sg.thirteenth { background: var(--purple); }
