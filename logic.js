@@ -93,18 +93,17 @@
     };
   }
 
-  // Avances (adiantamento) : ne touchent pas aux jours travaillés.
+  // Avances (adiantamento) : ne touchent pas aux jours travaillés, déduites sur le mois en cours.
   function advances(st, today) {
+    const ym = fmt(today).slice(0, 7);
     const list = ofType(st, 'advance');
-    const openList = list.filter((p) => !p.settled);
-    const open = sumAmount(openList);
-    const settled = sumAmount(list.filter((p) => !!p.settled));
+    const monthList = list.filter((p) => p.date.slice(0, 7) === ym);
+    const currentMonth = sumAmount(monthList);
     const last = lastOf(st, 'advance');
     return {
-      open,
-      openCount: openList.length,
-      settled,
-      total: round2(open + settled),
+      currentMonth,
+      monthCount: monthList.length,
+      total: sumAmount(list),
       last,
       sinceLast: last ? today - parse(last.date) : null,
     };
