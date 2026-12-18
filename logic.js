@@ -1,4 +1,4 @@
-/* Logique pure de l'app (sans DOM) : dates, planning de travail, salaire, transport, pourboires. */
+/* Logique pure de l'app (sans DOM) : dates, planning de travail, salaire, transport, pourboires, 13e mois. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
   else root.Logic = factory();
@@ -154,11 +154,11 @@
 
   function monthTotals(st, today) {
     const ym = fmt(today).slice(0, 7);
-    const by = { salary: 0, transport: 0, tips: 0 };
+    const by = { salary: 0, transport: 0, tips: 0, thirteenth: 0 };
     st.payments.forEach((p) => {
-      if (p.date.slice(0, 7) === ym) by[p.type] = round2(by[p.type] + (+p.amount || 0));
+      if (p.date.slice(0, 7) === ym) by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
     });
-    return { ...by, total: round2(by.salary + by.transport + by.tips) };
+    return { ...by, total: round2(by.salary + by.transport + by.tips + by.thirteenth) };
   }
 
   // Totaux reçus par mois sur les n derniers mois (le dernier = mois en cours).
@@ -170,22 +170,22 @@
     for (let i = n - 1; i >= 0; i--) {
       const first = new Date(Date.UTC(y, m - i, 1));
       const ym = first.getUTCFullYear() + '-' + String(first.getUTCMonth() + 1).padStart(2, '0');
-      const by = { ym, first: first.getTime() / DAY, salary: 0, transport: 0, tips: 0 };
+      const by = { ym, first: first.getTime() / DAY, salary: 0, transport: 0, tips: 0, thirteenth: 0 };
       st.payments.forEach((p) => {
-        if (p.date.slice(0, 7) === ym) by[p.type] = round2(by[p.type] + (+p.amount || 0));
+        if (p.date.slice(0, 7) === ym) by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
       });
-      by.total = round2(by.salary + by.transport + by.tips);
+      by.total = round2(by.salary + by.transport + by.tips + by.thirteenth);
       out.push(by);
     }
     return out;
   }
 
   function allTotals(st) {
-    const by = { salary: 0, transport: 0, tips: 0 };
+    const by = { salary: 0, transport: 0, tips: 0, thirteenth: 0 };
     st.payments.forEach((p) => {
-      by[p.type] = round2(by[p.type] + (+p.amount || 0));
+      by[p.type] = round2((by[p.type] || 0) + (+p.amount || 0));
     });
-    return { ...by, total: round2(by.salary + by.transport + by.tips) };
+    return { ...by, total: round2(by.salary + by.transport + by.tips + by.thirteenth) };
   }
 
   return { DAY, parse, fmt, weekday, todayNum, round2, defaults, rate, planned, dayStatus, countWork, salary, transport, tips, monthTotals, monthlySeries, allTotals };
